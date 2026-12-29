@@ -4,18 +4,33 @@ import psycopg
 import streamlit as st
 from psycopg import sql
 from psycopg.rows import dict_row
+from streamlit.errors import StreamlitSecretNotFoundError
 
 
 st.title("Property database")
 st.caption("Browse database tables with read-only access.")
 
+try:
+    secret_settings = st.secrets.get("postgresql", {})
+except StreamlitSecretNotFoundError:
+    secret_settings = {}
+
+
+def get_setting(name: str, default: str = "") -> str:
+    value = os.environ.get(name)
+    if value:
+        return value
+    secret_value = secret_settings.get(name, default)
+    return secret_value if isinstance(secret_value, str) else default
+
+
 required_settings = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
-settings = {name: os.environ.get(name, "") for name in required_settings}
+settings = {name: get_setting(name) for name in required_settings}
 missing_settings = [name for name, value in settings.items() if not value]
 
 if missing_settings:
     st.error(
-        "Set the following environment variables before starting the app: "
+        "Configure the following environment variables or Streamlit secrets: "
         + ", ".join(missing_settings)
     )
     st.stop()
@@ -26,8 +41,8 @@ try:
         dbname=settings["PGDATABASE"],
         user=settings["PGUSER"],
         password=settings["PGPASSWORD"],
-        sslmode=os.environ.get("PGSSLMODE", "require"),
-        channel_binding=os.environ.get("PGCHANNELBINDING", "require"),
+        sslmode=get_setting("PGSSLMODE", "require"),
+        channel_binding=get_setting("PGCHANNELBINDING", "require"),
         connect_timeout=10,
     ) as connection:
         with connection.cursor(row_factory=dict_row) as cursor:
