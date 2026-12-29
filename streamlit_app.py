@@ -79,7 +79,7 @@ try:
                 rows = cursor.fetchall()
 
             st.caption(f"Showing {len(rows)} row(s), maximum {row_limit}.")
-            st.dataframe(rows, use_container_width=True)
+            st.dataframe(rows, use_container_width=False)
 except psycopg.Error as error:
     st.error(
         "PostgreSQL connection or query failed. Check the configured connection "
