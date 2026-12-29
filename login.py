@@ -19,6 +19,10 @@ _VERIFICATION_TTL_SECONDS = 600
 _VERIFICATION_MAX_ATTEMPTS = 5
 
 
+class _EmailDeliveryError(Exception):
+    pass
+
+
 def _get_setting(name: str, default: str = "") -> str:
     value = os.environ.get(name)
     if value:
@@ -105,11 +109,31 @@ def _send_verification_email(email: str, code: str) -> None:
     port = int(_get_email_setting("SMTP_PORT", "587"))
     username = _get_email_setting("SMTP_USER")
     password = _get_email_setting("SMTP_PASSWORD")
-    with smtplib.SMTP(host, port, timeout=10) as server:
-        server.starttls(context=ssl.create_default_context())
-        if username:
-            server.login(username, password)
-        server.send_message(message)
+    context = ssl.create_default_context()
+    stage = "connecting"
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(
+                host, port, timeout=10, context=context
+            ) as server:
+                if username:
+                    stage = "authenticating"
+                    server.login(username, password)
+                stage = "sending"
+                server.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=10) as server:
+                stage = "starting TLS"
+                server.starttls(context=context)
+                if username:
+                    stage = "authenticating"
+                    server.login(username, password)
+                stage = "sending"
+                server.send_message(message)
+    except (OSError, smtplib.SMTPException) as error:
+        raise _EmailDeliveryError(
+            f"{stage} ({type(error).__name__}: {error})"
+        ) from error
 
 
 def _hash_password(password: str) -> str:
@@ -312,10 +336,13 @@ def _render_registration(missing_settings: list[str]) -> None:
     code = f"{secrets.randbelow(1_000_000):06d}"
     try:
         _send_verification_email(normalized_email, code)
-    except (OSError, smtplib.SMTPException, ValueError) as error:
+    except _EmailDeliveryError as error:
+        st.error(f"Could not send the verification email: {error}")
+        return
+    except ValueError as error:
         st.error(
-            "Could not send the verification email. Check the SMTP settings "
-            f"and try again ({type(error).__name__})."
+            "Could not send the verification email because an SMTP setting "
+            f"is invalid ({type(error).__name__})."
         )
         return
 

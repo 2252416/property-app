@@ -44,10 +44,10 @@ $ curl -LsSf https://astral.sh/uv/install.sh | sh
    ```
 
    `SMTP_USER` and `SMTP_PASSWORD` may both be omitted when the server does not
-   require authentication. The app connects with STARTTLS. These settings can
-   alternatively be placed under an `[email]` section in Streamlit secrets.
-   Registration sends a six-digit code that expires after 10 minutes; the
-   account is created only after the code is verified.
+   require authentication. Port `587` uses STARTTLS; port `465` uses implicit
+   TLS. These settings can alternatively be placed under an `[email]` section
+   in Streamlit secrets. Registration sends a six-digit code that expires
+   after 10 minutes; the account is created only after the code is verified.
 
    The app defaults SSL and channel binding to `require` if those last two
    variables are omitted. For deployment, configure these as protected
