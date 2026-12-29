@@ -13,15 +13,13 @@ from streamlit.errors import StreamlitSecretNotFoundError
 _PASSWORD_ITERATIONS = 600_000
 
 
-def _get_setting(name: str, default: str = "", *, auth: bool = False) -> str:
-    env_name = f"AUTH_{name}" if auth else name
-    value = os.environ.get(env_name)
+def _get_setting(name: str, default: str = "") -> str:
+    value = os.environ.get(name)
     if value:
         return value
 
-    section_name = "postgresql_auth" if auth else "postgresql"
     try:
-        section = st.secrets.get(section_name, {})
+        section = st.secrets.get("postgresql", {})
     except StreamlitSecretNotFoundError:
         return default
 
@@ -33,8 +31,8 @@ def _connect():
     return psycopg.connect(
         host=_get_setting("PGHOST"),
         dbname=_get_setting("PGDATABASE"),
-        user=_get_setting("PGUSER", auth=True),
-        password=_get_setting("PGPASSWORD", auth=True),
+        user=_get_setting("PGUSER"),
+        password=_get_setting("PGPASSWORD"),
         sslmode=_get_setting("PGSSLMODE", "require"),
         channel_binding=_get_setting("PGCHANNELBINDING", "require"),
         connect_timeout=10,
@@ -52,16 +50,9 @@ def _has_accounts() -> bool:
 
 
 def _missing_auth_settings() -> list[str]:
-    required_settings = (
-        ("PGHOST", False),
-        ("PGDATABASE", False),
-        ("PGUSER", True),
-        ("PGPASSWORD", True),
-    )
+    required_settings = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
     return [
-        f"AUTH_{name}" if auth else name
-        for name, auth in required_settings
-        if not _get_setting(name, auth=auth)
+        name for name in required_settings if not _get_setting(name)
     ]
 
 
@@ -104,7 +95,7 @@ def _render_login(missing_settings: list[str]) -> None:
         return
     if missing_settings:
         st.error(
-            "Login is unavailable until the auth database is configured: "
+            "Login is unavailable until the database is configured: "
             + ", ".join(missing_settings)
         )
         return
@@ -149,7 +140,7 @@ def _render_registration(missing_settings: list[str]) -> None:
         return
     if missing_settings:
         st.error(
-            "Registration is unavailable until the auth database is configured: "
+            "Registration is unavailable until the database is configured: "
             + ", ".join(missing_settings)
         )
         return
@@ -227,7 +218,7 @@ def require_authentication() -> None:
     if missing_settings:
         st.title("Log in or register")
         st.warning(
-            "The account database is not configured yet. The login and "
+            "The database is not configured yet. The login and "
             "registration forms are available, but submissions need: "
             + ", ".join(missing_settings)
         )
