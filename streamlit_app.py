@@ -5,6 +5,10 @@ from psycopg import sql
 from psycopg.rows import dict_row
 from streamlit.errors import StreamlitSecretNotFoundError
 
+from login import require_authentication
+
+
+require_authentication()
 
 st.title("Property database")
 st.caption("Browse database tables with read-only access.")
