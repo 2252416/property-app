@@ -3,7 +3,11 @@ import hmac
 import os
 import re
 import secrets
+import smtplib
+import ssl
+import time
 from datetime import date
+from email.message import EmailMessage
 
 import psycopg
 import streamlit as st
@@ -11,6 +15,8 @@ from streamlit.errors import StreamlitSecretNotFoundError
 
 
 _PASSWORD_ITERATIONS = 600_000
+_VERIFICATION_TTL_SECONDS = 600
+_VERIFICATION_MAX_ATTEMPTS = 5
 
 
 def _get_setting(name: str, default: str = "") -> str:
@@ -20,6 +26,20 @@ def _get_setting(name: str, default: str = "") -> str:
 
     try:
         section = st.secrets.get("postgresql", {})
+    except StreamlitSecretNotFoundError:
+        return default
+
+    secret_value = section.get(name, default)
+    return secret_value if isinstance(secret_value, str) else default
+
+
+def _get_email_setting(name: str, default: str = "") -> str:
+    value = os.environ.get(name)
+    if value:
+        return value
+
+    try:
+        section = st.secrets.get("email", {})
     except StreamlitSecretNotFoundError:
         return default
 
@@ -54,6 +74,42 @@ def _missing_auth_settings() -> list[str]:
     return [
         name for name in required_settings if not _get_setting(name)
     ]
+
+
+def _missing_email_settings() -> list[str]:
+    required_settings = ("SMTP_HOST", "SMTP_FROM")
+    missing = [
+        name for name in required_settings if not _get_email_setting(name)
+    ]
+    if bool(_get_email_setting("SMTP_USER")) != bool(
+        _get_email_setting("SMTP_PASSWORD")
+    ):
+        missing.append(
+            "SMTP_PASSWORD" if _get_email_setting("SMTP_USER") else "SMTP_USER"
+        )
+    return missing
+
+
+def _send_verification_email(email: str, code: str) -> None:
+    message = EmailMessage()
+    message["Subject"] = "Your email verification code"
+    message["From"] = _get_email_setting("SMTP_FROM")
+    message["To"] = email
+    message.set_content(
+        f"Your email verification code is {code}.\n\n"
+        "It expires in 10 minutes. If you did not request this code, "
+        "you can ignore this email."
+    )
+
+    host = _get_email_setting("SMTP_HOST")
+    port = int(_get_email_setting("SMTP_PORT", "587"))
+    username = _get_email_setting("SMTP_USER")
+    password = _get_email_setting("SMTP_PASSWORD")
+    with smtplib.SMTP(host, port, timeout=10) as server:
+        server.starttls(context=ssl.create_default_context())
+        if username:
+            server.login(username, password)
+        server.send_message(message)
 
 
 def _hash_password(password: str) -> str:
@@ -125,6 +181,77 @@ def _render_login(missing_settings: list[str]) -> None:
 
 
 def _render_registration(missing_settings: list[str]) -> None:
+    pending = st.session_state.get("pending_registration")
+    if pending:
+        st.info(f"Enter the verification code sent to {pending['email']}.")
+        with st.form("email_verification_form"):
+            code = st.text_input("Email verification code", max_chars=6)
+            submitted = st.form_submit_button("Verify email")
+
+        if submitted:
+            if time.time() >= pending["expires_at"]:
+                st.session_state.pop("pending_registration", None)
+                st.error("That verification code has expired. Please register again.")
+                return
+
+            pending["attempts"] += 1
+            if not hmac.compare_digest(
+                hashlib.sha256(code.strip().encode("utf-8")).hexdigest(),
+                pending["code_hash"],
+            ):
+                if pending["attempts"] >= _VERIFICATION_MAX_ATTEMPTS:
+                    st.session_state.pop("pending_registration", None)
+                    st.error(
+                        "Too many incorrect codes. Please submit the registration form again."
+                    )
+                else:
+                    st.error("That verification code is incorrect.")
+                return
+
+            if missing_settings:
+                st.error(
+                    "Registration is unavailable until the database is configured: "
+                    + ", ".join(missing_settings)
+                )
+                return
+
+            try:
+                with _connect() as connection:
+                    with connection.cursor() as cursor:
+                        cursor.execute(
+                            """
+                            INSERT INTO public.login_register
+                                (email, phone_number, password, birth_date, sex)
+                            VALUES (%s, %s, %s, %s, %s)
+                            """,
+                            (
+                                pending["email"],
+                                pending["phone_number"],
+                                pending["password_hash"],
+                                pending["birth_date"],
+                                pending["sex"],
+                            ),
+                        )
+            except psycopg.errors.UniqueViolation:
+                st.session_state.pop("pending_registration", None)
+                st.error("An account with that email already exists.")
+                return
+            except psycopg.Error as error:
+                st.error(
+                    "Registration failed because the account database rejected it: "
+                    f"{error}"
+                )
+                return
+
+            st.session_state.pop("pending_registration", None)
+            st.session_state["authenticated_email"] = pending["email"]
+            st.rerun()
+
+        if st.button("Start registration again"):
+            st.session_state.pop("pending_registration", None)
+            st.rerun()
+        return
+
     with st.form("registration_form"):
         email = st.text_input("Email")
         phone_number = st.text_input("Phone number")
@@ -174,31 +301,35 @@ def _render_registration(missing_settings: list[str]) -> None:
         st.error("Passwords do not match.")
         return
 
-    try:
-        with _connect() as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    INSERT INTO public.login_register
-                        (email, phone_number, password, birth_date, sex)
-                    VALUES (%s, %s, %s, %s, %s)
-                    """,
-                    (
-                        normalized_email,
-                        phone_number,
-                        _hash_password(password),
-                        int(birth_date.strftime("%Y%m%d")),
-                        sex,
-                    ),
-                )
-    except psycopg.errors.UniqueViolation:
-        st.error("An account with that email already exists.")
-        return
-    except psycopg.Error as error:
-        st.error(f"Registration failed because the account database rejected it: {error}")
+    missing_email_settings = _missing_email_settings()
+    if missing_email_settings:
+        st.error(
+            "Email verification is unavailable until SMTP is configured: "
+            + ", ".join(missing_email_settings)
+        )
         return
 
-    st.session_state["authenticated_email"] = normalized_email
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    try:
+        _send_verification_email(normalized_email, code)
+    except (OSError, smtplib.SMTPException, ValueError) as error:
+        st.error(
+            "Could not send the verification email. Check the SMTP settings "
+            f"and try again ({type(error).__name__})."
+        )
+        return
+
+    st.session_state["pending_registration"] = {
+        "email": normalized_email,
+        "phone_number": phone_number,
+        "password_hash": _hash_password(password),
+        "birth_date": int(birth_date.strftime("%Y%m%d")),
+        "sex": sex,
+        "code_hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+        "expires_at": time.time() + _VERIFICATION_TTL_SECONDS,
+        "attempts": 0,
+    }
+    st.success("A verification code has been sent to your email address.")
     st.rerun()
 
 
@@ -235,7 +366,10 @@ def require_authentication() -> None:
             f"Database details: {lookup_error}"
         )
 
-    if accounts_exist is False:
+    if st.session_state.get("pending_registration"):
+        st.subheader("Verify your email")
+        _render_registration(missing_settings)
+    elif accounts_exist is False:
         st.subheader("Create the first account")
         _render_registration(missing_settings)
     else:

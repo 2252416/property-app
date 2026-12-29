@@ -31,6 +31,24 @@ $ curl -LsSf https://astral.sh/uv/install.sh | sh
    $ read -s -p "Neon database password: " PGPASSWORD; printf '\n'; export PGPASSWORD
    ```
 
+   Email verification also requires an SMTP server. Configure its host, sender,
+   and credentials in the same terminal (use your email provider's SMTP
+   credentials or an app password):
+
+   ```
+   $ export SMTP_HOST="<smtp-host>"
+   $ export SMTP_PORT="587"
+   $ export SMTP_FROM="<verified-sender-address>"
+   $ export SMTP_USER="<smtp-username>"
+   $ read -s -p "SMTP password: " SMTP_PASSWORD; printf '\n'; export SMTP_PASSWORD
+   ```
+
+   `SMTP_USER` and `SMTP_PASSWORD` may both be omitted when the server does not
+   require authentication. The app connects with STARTTLS. These settings can
+   alternatively be placed under an `[email]` section in Streamlit secrets.
+   Registration sends a six-digit code that expires after 10 minutes; the
+   account is created only after the code is verified.
+
    The app defaults SSL and channel binding to `require` if those last two
    variables are omitted. For deployment, configure these as protected
    environment variables in the hosting platform.
