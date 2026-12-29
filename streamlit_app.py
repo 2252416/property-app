@@ -1,5 +1,4 @@
 import os
-
 import psycopg
 import streamlit as st
 from psycopg import sql
