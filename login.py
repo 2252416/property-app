@@ -51,6 +51,20 @@ def _has_accounts() -> bool:
             return bool(result and result[0])
 
 
+def _missing_auth_settings() -> list[str]:
+    required_settings = (
+        ("PGHOST", False),
+        ("PGDATABASE", False),
+        ("PGUSER", True),
+        ("PGPASSWORD", True),
+    )
+    return [
+        f"AUTH_{name}" if auth else name
+        for name, auth in required_settings
+        if not _get_setting(name, auth=auth)
+    ]
+
+
 def _hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     digest = hashlib.pbkdf2_hmac(
@@ -80,13 +94,19 @@ def _verify_password(password: str, stored_hash: object) -> bool:
     return hmac.compare_digest(actual_digest, expected_digest)
 
 
-def _render_login() -> None:
+def _render_login(missing_settings: list[str]) -> None:
     with st.form("login_form"):
-        email = st.text_input("Email")
+        email = st.text_input("Username (email)")
         password = st.text_input("Password", type="password")
         submitted = st.form_submit_button("Log in")
 
     if not submitted:
+        return
+    if missing_settings:
+        st.error(
+            "Login is unavailable until the auth database is configured: "
+            + ", ".join(missing_settings)
+        )
         return
 
     normalized_email = email.strip().lower()
@@ -113,7 +133,7 @@ def _render_login() -> None:
     st.error("Email or password is incorrect.")
 
 
-def _render_registration() -> None:
+def _render_registration(missing_settings: list[str]) -> None:
     with st.form("registration_form"):
         email = st.text_input("Email")
         phone_number = st.text_input("Phone number")
@@ -126,6 +146,12 @@ def _render_registration() -> None:
         submitted = st.form_submit_button("Register")
 
     if not submitted:
+        return
+    if missing_settings:
+        st.error(
+            "Registration is unavailable until the auth database is configured: "
+            + ", ".join(missing_settings)
+        )
         return
 
     normalized_email = email.strip().lower()
@@ -194,41 +220,38 @@ def require_authentication() -> None:
             st.rerun()
         return
 
-    required_settings = (
-        ("PGHOST", False),
-        ("PGDATABASE", False),
-        ("PGUSER", True),
-        ("PGPASSWORD", True),
-    )
-    missing_settings = [
-        f"AUTH_{name}" if auth else name
-        for name, auth in required_settings
-        if not _get_setting(name, auth=auth)
-    ]
+    missing_settings = _missing_auth_settings()
+    accounts_exist: bool | None = None
+    lookup_error: psycopg.Error | None = None
+
     if missing_settings:
         st.title("Log in or register")
-        st.error(
-            "Configure the auth database credentials in environment variables "
-            "or Streamlit secrets: "
+        st.warning(
+            "The account database is not configured yet. The login and "
+            "registration forms are available, but submissions need: "
             + ", ".join(missing_settings)
         )
-        st.stop()
+    else:
+        st.title("Log in or register")
+        try:
+            accounts_exist = _has_accounts()
+        except psycopg.Error as error:
+            lookup_error = error
 
-    st.title("Log in or register")
-    try:
-        accounts_exist = _has_accounts()
-    except psycopg.Error as error:
-        st.error(f"Could not access the account table: {error}")
-        st.stop()
+    if lookup_error:
+        st.warning(
+            "Could not check for existing accounts. The forms are shown anyway. "
+            f"Database details: {lookup_error}"
+        )
 
-    if accounts_exist:
+    if accounts_exist is False:
+        st.subheader("Create the first account")
+        _render_registration(missing_settings)
+    else:
         login_tab, register_tab = st.tabs(("Log in", "Register"))
         with login_tab:
-            _render_login()
+            _render_login(missing_settings)
         with register_tab:
-            _render_registration()
-    else:
-        st.subheader("Create the first account")
-        _render_registration()
+            _render_registration(missing_settings)
 
     st.stop()
