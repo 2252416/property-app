@@ -81,7 +81,9 @@ def _geocode_suburb(
         ) from error
 
 
-def render_suburb_map(suburbs: list[str]) -> None:
+def render_suburb_map(
+    suburbs: list[str], house_sales_by_suburb: dict[str, int]
+) -> None:
     st.subheader("Approximate suburb map")
     unique_suburbs = tuple(sorted(set(suburbs)))
 
@@ -104,9 +106,12 @@ def render_suburb_map(suburbs: list[str]) -> None:
                     not_found.append(suburb)
                 else:
                     latitude, longitude = coordinates
-                    points.append(
-                        {"lat": latitude, "lon": longitude, "suburb": suburb}
-                    )
+                    points.append({
+                        "lat": latitude,
+                        "lon": longitude,
+                        "suburb": suburb,
+                        "house_sales": house_sales_by_suburb.get(suburb, 0),
+                    })
         except _GeocodingError as error:
             st.error(f"Could not load the suburb map: {error}")
             return
@@ -123,12 +128,20 @@ def render_suburb_map(suburbs: list[str]) -> None:
         return
 
     if result["points"]:
+        map_points = [
+            {
+                **point,
+                "house_sales": house_sales_by_suburb.get(point["suburb"], 0),
+            }
+            for point in result["points"]
+        ]
         st.map(
-            result["points"],
+            map_points,
             latitude="lat",
             longitude="lon",
+            size="house_sales",
             height=500,
-            alt="Approximate locations of selected suburbs",
+            alt="Approximate suburb locations sized by House sales count",
         )
     if result["not_found"]:
         st.warning(
@@ -136,7 +149,8 @@ def render_suburb_map(suburbs: list[str]) -> None:
             + ", ".join(result["not_found"])
         )
     st.caption(
-        "Markers show approximate suburb locations, not individual properties. "
+        "Markers show approximate suburb locations, not individual properties; "
+        "larger markers indicate more House sales. "
         "Only selected suburb names are looked up; full addresses are not sent. "
         "Geocoding: OpenStreetMap Nominatim. "
         "[Map data © OpenStreetMap contributors]"
