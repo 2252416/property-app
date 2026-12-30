@@ -13,18 +13,15 @@ import psycopg
 import pydeck as pdk
 import streamlit as st
 from psycopg import sql
+from psycopg.rows import dict_row
 
-
-# The column in public.sale_detail that holds the street address.
-# Change this if your column has a different name.
-_ADDRESS_COLUMN = "full_address"
 
 _NOMINATIM_URL = os.environ.get(
     "NOMINATIM_SEARCH_URL",
     "https://nominatim.openstreetmap.org/search",
 )
 _REQUEST_INTERVAL_SECONDS = 1.1
-_MAX_PROPERTIES_PER_MAP = 200
+_MAX_SALES_LOADED = 20_000
 _LOOKUPS_PER_CLICK = 50
 _GEOCODING_LOCK = threading.Lock()
 _LAST_REQUEST_AT = 0.0
@@ -34,6 +31,7 @@ _LAST_REQUEST_AT = 0.0
 _ADDRESS_PLACE_RANK = 30
 _STREET_PLACE_RANK = 26
 
+_POINTS_LAYER = "properties"
 _EXACT_COLOR = [37, 125, 224, 210]
 _STREET_COLOR = [244, 114, 48, 210]
 
@@ -128,68 +126,49 @@ def render_property_map(
     selected_suburbs: list[str],
     selected_property_types: list[str],
 ) -> None:
-    """Show one map point for each property that matches the filters."""
+    """Pin every address in public.sale_detail and show its full details.
+
+    An empty filter includes everything.
+    """
     st.subheader("Property map")
-    if not selected_suburbs:
-        st.info("Select one or more suburbs to show their properties.")
-        return
-
-    columns = _fetch_column_names(connection)
-    if _ADDRESS_COLUMN not in columns:
-        st.error(
-            f"Column `{_ADDRESS_COLUMN}` was not found in "
-            "`public.sale_detail`. Set `_ADDRESS_COLUMN` in this file to one "
-            f"of: {', '.join(f'`{name}`' for name in columns)}."
-        )
-        return
-
-    properties, match_count = _fetch_properties(
+    sales, sale_count = _fetch_sales(
         connection, selected_suburbs, selected_property_types
     )
+    properties = _group_by_address(sales)
     if not properties:
-        st.info("No properties with an address match the selected filters.")
+        st.info("No sales with an address match the selected filters.")
         return
-    if match_count > len(properties):
-        st.info(
-            f"{match_count:,} properties match. The map covers the first "
-            f"{len(properties)}, shared across the selected suburbs."
+    if sale_count > len(sales):
+        st.warning(
+            f"{sale_count:,} sales match, and the latest {len(sales):,} are "
+            "loaded. Filter by suburb or property type to see the rest."
         )
 
     located = st.session_state.setdefault("property_map_locations", {})
     lookups = list(dict.fromkeys(row["lookup"] for row in properties))
     pending = [lookup for lookup in lookups if lookup not in located]
-
     if pending:
-        batch = pending[:_LOOKUPS_PER_CLICK]
-        st.caption(
-            f"{len(pending)} of {len(lookups)} street addresses still need "
-            "locating. Each new address takes about a second and is sent to "
-            "the geocoding service."
-        )
-        if st.button(
-            f"Locate {len(batch)} addresses", key="locate_properties"
-        ):
-            try:
-                _locate(batch, located)
-            except _GeocodingError as error:
-                # Addresses located before the error are kept.
-                st.session_state["property_map_error"] = str(error)
-            st.rerun()
+        _render_locate_button(pending, located)
 
     error_message = st.session_state.pop("property_map_error", None)
     if error_message:
         st.error(f"Could not locate every address: {error_message}")
 
     points = _build_points(properties, located)
-    if points:
-        _render_points(points)
-        st.caption(
-            f"Showing {len(points)} of {len(properties)} properties. "
-            "Blue points are at the address. Orange points are only on the "
-            "right street, because the exact number was not found. "
-            "Properties at the same spot, such as units in one building, "
-            "are spread slightly apart."
-        )
+    selected = _render_points(points) if points else None
+    st.caption(
+        f"{len(points):,} of {len(properties):,} addresses are on the map. "
+        "Click a point to see its full details. Orange points are only on "
+        "the right street, because the exact number was not found. "
+        "Addresses at the same spot, such as units in one building, are "
+        "spread slightly apart."
+    )
+
+    chosen = next((row for row in properties if row["id"] == selected), None)
+    if chosen:
+        st.markdown("**Selected address**")
+        st.text(chosen["address"])
+        _render_table(chosen["sales"])
 
     not_found = [
         row["address"]
@@ -197,10 +176,12 @@ def render_property_map(
         if row["lookup"] in located and located[row["lookup"]] is None
     ]
     if not_found:
-        with st.expander(f"Addresses not found ({len(not_found)})"):
+        with st.expander(f"Addresses not found ({len(not_found):,})"):
             st.dataframe(
                 {"Address": not_found}, hide_index=True, width="stretch"
             )
+    with st.expander(f"Full details for all {len(sales):,} loaded sales"):
+        _render_table(sales)
 
     st.caption(
         "Geocoding: OpenStreetMap Nominatim. "
@@ -209,83 +190,146 @@ def render_property_map(
     )
 
 
-def _fetch_column_names(connection: psycopg.Connection) -> list[str]:
-    with connection.cursor() as cursor:
-        cursor.execute(
-            """
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_schema = 'public' AND table_name = 'sale_detail'
-            ORDER BY ordinal_position
-            """
-        )
-        return [name for (name,) in cursor.fetchall()]
+def _render_locate_button(pending: list[str], located: dict) -> None:
+    batch = pending[:_LOOKUPS_PER_CLICK]
+    st.caption(
+        f"Street addresses still to locate: {len(pending):,}. Each new "
+        "address takes about a second and is sent to the geocoding service."
+    )
+    if st.button(
+        f"Locate next addresses ({len(batch)})", key="locate_properties"
+    ):
+        try:
+            _locate(batch, located)
+        except _GeocodingError as error:
+            # Addresses located before the error are kept.
+            st.session_state["property_map_error"] = str(error)
+        st.rerun()
 
 
-def _fetch_properties(
+def _render_table(sales: list[dict]) -> None:
+    number, day = st.column_config.NumberColumn, st.column_config.DateColumn
+    st.dataframe(
+        sales,
+        hide_index=True,
+        width="stretch",
+        column_order=[
+            "full_address",
+            "contract_date",
+            "purchase_price",
+            *(
+                name
+                for name in sales[0]
+                if name
+                not in ("full_address", "contract_date", "purchase_price")
+            ),
+        ],
+        column_config={
+            **{name: name.replace("_", " ").capitalize() for name in sales[0]},
+            "contract_date": day("Contract date", format="D MMM YYYY"),
+            "settlement_date": day("Settlement date", format="D MMM YYYY"),
+            "purchase_price": number("Purchase price", format="dollar"),
+            "area_sqm": number("Area (sqm)", format="localized"),
+            "property_id": number("Property ID", format="%d"),
+        },
+    )
+
+
+def _fetch_sales(
     connection: psycopg.Connection,
     selected_suburbs: list[str],
     selected_property_types: list[str],
 ) -> tuple[list[dict], int]:
-    """Return one row per address sold, and how many addresses match."""
-    address = sql.SQL("TRIM({}::text)").format(sql.Identifier(_ADDRESS_COLUMN))
-    conditions = [
-        sql.SQL("suburb::text = ANY(%s)"),
-        sql.SQL("NULLIF({}, '') IS NOT NULL").format(address),
-    ]
-    parameters: list = [selected_suburbs]
+    """Return every column of the matching sales, and how many match."""
+    conditions = [sql.SQL("NULLIF(TRIM(full_address), '') IS NOT NULL")]
+    parameters: list = []
+    if selected_suburbs:
+        conditions.append(sql.SQL("suburb = ANY(%s)"))
+        parameters.append(selected_suburbs)
     if selected_property_types:
-        conditions.append(sql.SQL("property_type::text = ANY(%s)"))
+        conditions.append(sql.SQL("property_type = ANY(%s)"))
         parameters.append(selected_property_types)
-    parameters.append(_MAX_PROPERTIES_PER_MAP)
+    where = sql.SQL(" AND ").join(conditions)
 
-    query = sql.SQL(
-        """
-        SELECT
-            MIN({address}) AS address,
-            suburb::text AS suburb,
-            COALESCE(
-                STRING_AGG(DISTINCT property_type::text, ', '), 'Unknown'
-            ) AS property_type,
-            COUNT(*) AS sales_count,
-            COUNT(*) OVER () AS match_count
-        FROM public.sale_detail
-        WHERE {conditions}
-        GROUP BY LOWER({address}), suburb::text
-        ORDER BY
-            ROW_NUMBER() OVER (
-                PARTITION BY suburb::text ORDER BY LOWER({address})
-            ),
-            suburb::text
-        LIMIT %s
-        """
-    ).format(address=address, conditions=sql.SQL(" AND ").join(conditions))
-
-    with connection.cursor() as cursor:
-        cursor.execute(query, parameters)
-        rows = cursor.fetchall()
-
-    properties = [
-        {
-            "address": full_address,
-            "suburb": suburb,
-            "property_type": property_type,
-            "sales_count": int(count),
-            "lookup": _lookup_text(full_address, suburb),
-        }
-        for full_address, suburb, property_type, count, _ in rows
-    ]
-    return properties, rows[0][-1] if rows else 0
+    with connection.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(
+            sql.SQL(
+                "SELECT COUNT(*) AS sale_count FROM public.sale_detail WHERE {}"
+            ).format(where),
+            parameters,
+        )
+        sale_count = cursor.fetchone()["sale_count"]
+        cursor.execute(
+            sql.SQL(
+                """
+                SELECT
+                    dealing_number, contract_date, settlement_date,
+                    purchase_price, property_count, property_type,
+                    property_id, property_name, unit_number, house_number,
+                    street_name, suburb, postcode, area_sqm, zoning,
+                    primary_purpose, strata_lot_number, highest_lot_seen,
+                    legal_description, area, area_type, component_code,
+                    source_file, full_address
+                FROM public.sale_detail
+                WHERE {}
+                ORDER BY
+                    contract_date DESC NULLS LAST,
+                    full_address,
+                    dealing_number
+                LIMIT %s
+                """
+            ).format(where),
+            [*parameters, _MAX_SALES_LOADED],
+        )
+        return cursor.fetchall(), sale_count
 
 
-def _lookup_text(address: str, suburb: str) -> str:
-    """Drop the unit number, and add the suburb if it is missing."""
-    lookup = _UNIT_PREFIX.sub("", " ".join(address.split()))
-    if suburb.casefold() not in lookup.casefold():
-        lookup = f"{lookup}, {suburb}"
-    if "australia" not in lookup.casefold():
-        lookup = f"{lookup}, Australia"
-    return lookup
+def _group_by_address(sales: list[dict]) -> list[dict]:
+    """Return one entry per address, holding its sales, latest first."""
+    properties: dict[tuple[str, str], dict] = {}
+    for sale in sales:
+        address, suburb = _clean(sale["full_address"]), _clean(sale["suburb"])
+        key = (address.casefold(), suburb.casefold())
+        if key not in properties:
+            properties[key] = {
+                "id": " | ".join(key),
+                "address": address,
+                "suburb": suburb,
+                "lookup": _lookup_text(sale),
+                "sales": [],
+            }
+        properties[key]["sales"].append(sale)
+    return list(properties.values())
+
+
+def _clean(value: object) -> str:
+    return "" if value is None else " ".join(str(value).split())
+
+
+def _lookup_text(sale: dict) -> str:
+    """Return the address to search for, without any unit number."""
+    house, street = _clean(sale["house_number"]), _clean(sale["street_name"])
+    suburb, postcode = _clean(sale["suburb"]), _clean(sale["postcode"])
+    if house and street:
+        lookup = (
+            f"{house} {street}, {suburb}" if suburb else f"{house} {street}"
+        )
+    else:
+        lookup = _UNIT_PREFIX.sub("", _clean(sale["full_address"]))
+        if suburb.casefold() not in lookup.casefold():
+            lookup = f"{lookup}, {suburb}"
+    if postcode and postcode not in lookup.split():
+        lookup = f"{lookup} {postcode}"
+    return f"{lookup}, Australia"
+
+
+def _price_text(sale: dict) -> str:
+    if sale["purchase_price"] is None:
+        return "not recorded"
+    price = f"${sale['purchase_price']:,.0f}"
+    # One price can cover several properties sold together.
+    count = sale["property_count"] or 1
+    return f"{price} for {count} properties" if count > 1 else price
 
 
 def _locate(lookups: list[str], located: dict) -> None:
@@ -307,12 +351,16 @@ def _build_points(properties: list[dict], located: dict) -> list[dict]:
             continue
         latitude, longitude, place_rank = location
         is_exact = place_rank >= _ADDRESS_PLACE_RANK
+        latest = row["sales"][0]
+        sold = latest["contract_date"]
         by_position[(latitude, longitude)].append(
             {
+                "id": row["id"],
                 "address": row["address"],
-                "suburb": row["suburb"],
-                "property_type": row["property_type"],
-                "sales_count": row["sales_count"],
+                "property_type": _clean(latest["property_type"]) or "Unknown",
+                "price": _price_text(latest),
+                "sold": f"{sold:%d %b %Y}" if sold else "not recorded",
+                "sales_count": len(row["sales"]),
                 "accuracy": "Address" if is_exact else "Street only",
                 "color": _EXACT_COLOR if is_exact else _STREET_COLOR,
             }
@@ -334,17 +382,19 @@ def _build_points(properties: list[dict], located: dict) -> list[dict]:
     return points
 
 
-def _render_points(points: list[dict]) -> None:
+def _render_points(points: list[dict]) -> str | None:
+    """Draw the map and return the id of the selected address."""
     view = pdk.data_utils.compute_view(
         [[point["lon"], point["lat"]] for point in points]
     )
     view.zoom = min(view.zoom, 16)
 
-    st.pydeck_chart(
+    event = st.pydeck_chart(
         pdk.Deck(
             layers=[
                 pdk.Layer(
                     "ScatterplotLayer",
+                    id=_POINTS_LAYER,
                     data=points,
                     get_position="[lon, lat]",
                     get_fill_color="color",
@@ -360,9 +410,15 @@ def _render_points(points: list[dict]) -> None:
             initial_view_state=view,
             map_style=None,
             tooltip={
-                "text": "{address}\n{suburb}\n{property_type}\n"
-                "Sales: {sales_count}\nLocation: {accuracy}"
+                "text": "{address}\n{property_type}\nLatest price: {price}\n"
+                "Contract date: {sold}\nSales: {sales_count}\n"
+                "Location: {accuracy}"
             },
         ),
         height=500,
+        on_select="rerun",
+        selection_mode="single-object",
+        key="property_map",
     )
+    objects = event.selection.objects.get(_POINTS_LAYER, [])
+    return objects[0]["id"] if objects else None
