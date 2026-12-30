@@ -3,6 +3,7 @@ import streamlit as st
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from house_sales_chart import render_house_sales_chart
 from property_map import render_suburb_map
 
 
@@ -41,24 +42,6 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
             """
         )
         property_types = [row[0] for row in cursor.fetchall()]
-        cursor.execute(
-            r"""
-            SELECT suburb::text, COUNT(*) AS house_sales
-            FROM public.sale_detail
-            WHERE property_type::text LIKE %s
-              AND suburb IS NOT NULL
-            GROUP BY suburb
-            ORDER BY house_sales DESC, suburb
-            """,
-            ("%House%",),
-        )
-        house_sales_rows = [
-            {"suburb": suburb, "house_sales": int(count)}
-            for suburb, count in cursor.fetchall()
-        ]
-        house_sales_by_suburb = {
-            row["suburb"]: row["house_sales"] for row in house_sales_rows
-        }
 
     if earliest_date is not None and latest_date is not None:
         st.markdown(
@@ -136,24 +119,9 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
         "value; the suburb and property type filters are combined."
     )
     st.caption(f"Showing {len(rows)} row(s), maximum {row_limit}.")
-    st.subheader("House sales by suburb")
-    st.caption(
-        "Counts use property_type LIKE '%House%' and include all suburbs, "
-        "independent of the sidebar filters and table row limit."
+    house_sales_by_suburb = render_house_sales_chart(
+        connection, ("%House%",)
     )
-    if house_sales_rows:
-        st.bar_chart(
-            house_sales_rows,
-            x="house_sales",
-            y="suburb",
-            horizontal=True,
-            sort=False,
-            height=min(800, max(400, len(house_sales_rows) * 24)),
-            x_label="House sales",
-            y_label="Suburb",
-        )
-    else:
-        st.info("No House sales with a suburb were found.")
     render_suburb_map(selected_suburbs, house_sales_by_suburb)
     if not rows:
         st.info("No sale records match the selected filters.")
