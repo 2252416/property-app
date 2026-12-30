@@ -331,7 +331,7 @@ def _render_suburb_finder(
         width="stretch",
         column_config={
             "suburb": "Suburb",
-            "sales": st.column_config.NumberColumn("Sales", format=",d"),
+            "sales": st.column_config.NumberColumn("Sales", format="%d"),
             "median_price": st.column_config.NumberColumn(
                 "Median price", format="$%,.0f"
             ),
