@@ -1,13 +1,13 @@
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
-import smtplib
-import ssl
 import time
 from datetime import date
-from email.message import EmailMessage
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import psycopg
 import streamlit as st
@@ -81,58 +81,52 @@ def _missing_auth_settings() -> list[str]:
 
 
 def _missing_email_settings() -> list[str]:
-    required_settings = ("SMTP_HOST", "SMTP_FROM")
-    missing = [
-        name for name in required_settings if not _get_email_setting(name)
-    ]
-    if bool(_get_email_setting("SMTP_USER")) != bool(
-        _get_email_setting("SMTP_PASSWORD")
-    ):
-        missing.append(
-            "SMTP_PASSWORD" if _get_email_setting("SMTP_USER") else "SMTP_USER"
-        )
-    return missing
+    required_settings = ("BREVO_API_KEY", "BREVO_FROM")
+    return [name for name in required_settings if not _get_email_setting(name)]
 
 
 def _send_verification_email(email: str, code: str) -> None:
-    message = EmailMessage()
-    message["Subject"] = "Your email verification code"
-    message["From"] = _get_email_setting("SMTP_FROM")
-    message["To"] = email
-    message.set_content(
-        f"Your email verification code is {code}.\n\n"
-        "It expires in 10 minutes. If you did not request this code, "
-        "you can ignore this email."
+    api_key = _get_email_setting("BREVO_API_KEY")
+    sender = {
+        "email": _get_email_setting("BREVO_FROM"),
+        "name": _get_email_setting("BREVO_FROM_NAME", "Account Verification"),
+    }
+    payload = {
+        "sender": sender,
+        "to": [{"email": email}],
+        "subject": "Your email verification code",
+        "textContent": (
+            f"Your email verification code is {code}.\n\n"
+            "It expires in 10 minutes. If you did not request this code, "
+            "you can ignore this email."
+        ),
+    }
+    request = Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": api_key,
+            "content-type": "application/json",
+        },
+        method="POST",
     )
 
-    host = _get_email_setting("SMTP_HOST")
-    port = int(_get_email_setting("SMTP_PORT", "587"))
-    username = _get_email_setting("SMTP_USER")
-    password = _get_email_setting("SMTP_PASSWORD")
-    context = ssl.create_default_context()
-    stage = "connecting"
     try:
-        if port == 465:
-            with smtplib.SMTP_SSL(
-                host, port, timeout=10, context=context
-            ) as server:
-                if username:
-                    stage = "authenticating"
-                    server.login(username, password)
-                stage = "sending"
-                server.send_message(message)
-        else:
-            with smtplib.SMTP(host, port, timeout=10) as server:
-                stage = "starting TLS"
-                server.starttls(context=context)
-                if username:
-                    stage = "authenticating"
-                    server.login(username, password)
-                stage = "sending"
-                server.send_message(message)
-    except (OSError, smtplib.SMTPException) as error:
+        with urlopen(request, timeout=15) as response:
+            if response.status not in (200, 201, 202):
+                raise _EmailDeliveryError(
+                    f"Brevo returned an unexpected HTTP status ({response.status})."
+                )
+    except HTTPError as error:
+        detail = error.read(500).decode("utf-8", errors="replace").strip()
         raise _EmailDeliveryError(
-            f"{stage} ({type(error).__name__}: {error})"
+            f"Brevo rejected the email (HTTP {error.code}): "
+            f"{detail or error.reason}"
+        ) from error
+    except (TimeoutError, URLError, OSError) as error:
+        raise _EmailDeliveryError(
+            f"Brevo API request failed ({type(error).__name__}: {error})"
         ) from error
 
 
@@ -328,7 +322,7 @@ def _render_registration(missing_settings: list[str]) -> None:
     missing_email_settings = _missing_email_settings()
     if missing_email_settings:
         st.error(
-            "Email verification is unavailable until SMTP is configured: "
+            "Email verification is unavailable until Brevo is configured: "
             + ", ".join(missing_email_settings)
         )
         return
@@ -338,12 +332,6 @@ def _render_registration(missing_settings: list[str]) -> None:
         _send_verification_email(normalized_email, code)
     except _EmailDeliveryError as error:
         st.error(f"Could not send the verification email: {error}")
-        return
-    except ValueError as error:
-        st.error(
-            "Could not send the verification email because an SMTP setting "
-            f"is invalid ({type(error).__name__})."
-        )
         return
 
     st.session_state["pending_registration"] = {
