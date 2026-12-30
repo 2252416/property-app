@@ -64,17 +64,13 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
         selected_suburbs = st.multiselect(
             "Suburb",
             suburbs,
-            default=[suburb for suburb in suburbs if "KELLYVILLE" in suburb],
+            default=suburbs,
             help="Selected suburbs are combined with OR. Clear to include all suburbs.",
         )
         selected_property_types = st.multiselect(
             "Property type",
             property_types,
-            default=[
-                property_type
-                for property_type in property_types
-                if "House" in property_type
-            ],
+            default=property_types,
             help=(
                 "Selected property types are combined with OR. "
                 "Clear to include all property types."
@@ -85,13 +81,22 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
             columns,
             default=list(columns),
         )
-        row_limit = st.selectbox(
-            "Maximum rows", (100, 500, 1000, 5000), index=2
-        )
 
     if not selected_columns:
         st.info("Select at least one column to display.")
         return
+
+    suburb_filter = (
+        selected_suburbs
+        if selected_suburbs and set(selected_suburbs) != set(suburbs)
+        else []
+    )
+    property_type_filter = (
+        selected_property_types
+        if selected_property_types
+        and set(selected_property_types) != set(property_types)
+        else []
+    )
 
     query = sql.SQL("SELECT {} FROM {}").format(
         sql.SQL(", ").join(sql.Identifier(column) for column in selected_columns),
@@ -99,16 +104,15 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     )
     conditions = []
     parameters = []
-    if selected_suburbs:
+    if suburb_filter:
         conditions.append(sql.SQL("suburb::text = ANY(%s)"))
-        parameters.append(selected_suburbs)
-    if selected_property_types:
+        parameters.append(suburb_filter)
+    if property_type_filter:
         conditions.append(sql.SQL("property_type::text = ANY(%s)"))
-        parameters.append(selected_property_types)
+        parameters.append(property_type_filter)
     if conditions:
         query += sql.SQL(" WHERE ") + sql.SQL(" AND ").join(conditions)
-    query += sql.SQL(" ORDER BY contract_date DESC NULLS LAST LIMIT %s")
-    parameters.append(row_limit)
+    query += sql.SQL(" ORDER BY contract_date DESC NULLS LAST")
 
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(query, parameters)
@@ -118,9 +122,9 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
         "Multiple selected values within a filter match any selected "
         "value; the suburb and property type filters are combined."
     )
-    st.caption(f"Showing {len(rows)} row(s), maximum {row_limit}.")
+    st.caption(f"Showing all {len(rows)} matching row(s).")
     sales_by_suburb = render_sales_by_suburb_chart(
-        connection, selected_suburbs, selected_property_types
+        connection, suburb_filter, property_type_filter
     )
     render_suburb_map(selected_suburbs, sales_by_suburb)
     if not rows:

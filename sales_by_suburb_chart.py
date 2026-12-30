@@ -37,8 +37,7 @@ def render_sales_by_suburb_chart(
     st.subheader("Sales by suburb")
     st.caption(
         "Counts reflect the selected suburb and property type filters. "
-        "Clear a filter to include all its values; the table row limit "
-        "does not affect these counts."
+        "Clear a filter to include all its values."
     )
     if rows:
         st.bar_chart(
