@@ -1,3 +1,4 @@
+import hashlib
 import math
 import re
 from collections import defaultdict
@@ -227,6 +228,12 @@ def _render_points(points: list[dict]) -> str | None:
     )
     view.zoom = min(view.zoom, 16)
 
+    # Build a unique key from the point IDs so the chart re-renders when
+    # the filtered data changes.
+    fingerprint = hashlib.md5(
+        ",".join(p["id"] for p in points).encode()
+    ).hexdigest()[:8]
+
     event = st.pydeck_chart(
         pdk.Deck(
             layers=[
@@ -255,7 +262,7 @@ def _render_points(points: list[dict]) -> str | None:
         height=500,
         on_select="rerun",
         selection_mode="single-object",
-        key="property_map",
+        key=f"property_map_{fingerprint}",
     )
     objects = event.selection.objects.get(_POINTS_LAYER, [])
     return objects[0]["id"] if objects else None

@@ -111,16 +111,7 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
                     "no upper limit."
                 ),
             )
-        selected_columns = st.multiselect(
-            "Columns to display",
-            columns,
-            default=list(columns),
-            format_func=lambda c: COLUMN_LABELS[c],
-        )
-
-    if not selected_columns:
-        st.info("Select at least one column to display.")
-        return
+    selected_columns = list(columns)
 
     # Normalise the widgets into filters. Bounds left at the data
     # extremes become None so NULL dates/prices are not silently dropped
