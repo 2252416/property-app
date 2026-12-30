@@ -9,11 +9,16 @@ import streamlit as st
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from sales_by_suburb_chart import (
+    DARK_THEME,
+    LIGHT_THEME,
+    UNKNOWN_TYPE,
+)
 
 _MAX_SALES_LOADED = 20_000
 
 _POINTS_LAYER = "properties"
-_POINT_COLOR = [37, 125, 224, 210]
+_FALLBACK_COLOR = [140, 140, 140, 210]
 
 # Matches the unit in "5/12 Smith St", "Unit 5, 12 Smith St" and similar.
 _UNIT_PREFIX = re.compile(
@@ -186,6 +191,26 @@ def _price_text(sale: dict) -> str:
     return f"{price} for {count} properties" if count > 1 else price
 
 
+def _color_for_type(property_type: str) -> list[int]:
+    """Return an RGBA color matching the bar chart for this property type."""
+    theme = DARK_THEME if st.context.theme.type == "dark" else LIGHT_THEME
+    palette = theme["types"]
+
+    if property_type == UNKNOWN_TYPE:
+        return _hex_to_rgba(theme["neutral"][UNKNOWN_TYPE])
+
+    slots = st.session_state.get("_property_type_color_slots", {})
+    slot = slots.get(property_type)
+    if slot is not None and slot < len(palette):
+        return _hex_to_rgba(palette[slot])
+    return _FALLBACK_COLOR
+
+
+def _hex_to_rgba(hex_color: str, alpha: int = 210) -> list[int]:
+    h = hex_color.lstrip("#")
+    return [int(h[i:i + 2], 16) for i in (0, 2, 4)] + [alpha]
+
+
 def _build_points(properties: list[dict]) -> list[dict]:
     by_position: dict[tuple[float, float], list[dict]] = defaultdict(list)
     for row in properties:
@@ -194,15 +219,16 @@ def _build_points(properties: list[dict]) -> list[dict]:
         latitude, longitude = float(row["lat"]), float(row["lon"])
         latest = row["sales"][0]
         sold = latest["contract_date"]
+        property_type = _clean(latest["property_type"]) or UNKNOWN_TYPE
         by_position[(latitude, longitude)].append(
             {
                 "id": row["id"],
                 "address": row["address"],
-                "property_type": _clean(latest["property_type"]) or "Unknown",
+                "property_type": property_type,
                 "price": _price_text(latest),
                 "sold": f"{sold:%d %b %Y}" if sold else "not recorded",
                 "sales_count": len(row["sales"]),
-                "color": _POINT_COLOR,
+                "color": _color_for_type(property_type),
             }
         )
 
