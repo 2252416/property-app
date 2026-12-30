@@ -8,6 +8,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 from login import require_authentication
 
 
+st.set_page_config(page_title="Property sales dashboard", layout="wide")
 require_authentication()
 
 st.title("Property sales dashboard")
@@ -145,7 +146,19 @@ try:
             st.caption(f"Showing {len(rows)} row(s), maximum {row_limit}.")
             if not rows:
                 st.info("No sale records match the selected filters.")
-            st.dataframe(rows, use_container_width=True, hide_index=True)
+            st.dataframe(
+                rows,
+                width="stretch",
+                hide_index=True,
+                column_config={
+                    "contract_date": st.column_config.DateColumn(width="small"),
+                    "purchase_price": st.column_config.NumberColumn(width="small"),
+                    "property_type": st.column_config.TextColumn(width="small"),
+                    "street_name": st.column_config.TextColumn(width="medium"),
+                    "suburb": st.column_config.TextColumn(width="small"),
+                    "full_address": st.column_config.TextColumn(width="large"),
+                },
+            )
 except psycopg.Error as error:
     st.error(
         "PostgreSQL connection or query failed. Check the configured connection "
