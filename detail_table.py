@@ -270,6 +270,11 @@ def _render_suburb_finder(
     # The finder ignores the suburb selection by design.
     # Positional params cannot mix with named ones in a single psycopg
     # call, so bind everything by name here.
+    if period_start and period_end:
+        midpoint = period_start + (period_end - period_start) / 2
+    else:
+        midpoint = date.today()
+
     named_where, named_params = build_where(
         filters, include_suburb=False, named=True
     )
