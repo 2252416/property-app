@@ -3,7 +3,7 @@ import streamlit as st
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from property_map import render_suburb_map
+from property_map import render_property_map
 from sales_by_suburb_chart import render_sales_by_suburb_chart
 
 
@@ -126,7 +126,7 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     sales_by_suburb = render_sales_by_suburb_chart(
         connection, suburb_filter, property_type_filter
     )
-    render_suburb_map(selected_suburbs, sales_by_suburb)
+    render_property_map(connection, suburb_filter, property_type_filter)
     if not rows:
         st.info("No sale records match the selected filters.")
     st.dataframe(
