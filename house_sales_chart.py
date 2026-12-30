@@ -31,13 +31,13 @@ def render_house_sales_chart(
     if rows:
         st.bar_chart(
             rows,
-            x="house_sales",
-            y="suburb",
+            x="suburb",
+            y="house_sales",
             horizontal=True,
-            sort=False,
+            sort=True,
             height=min(800, max(400, len(rows) * 24)),
-            x_label="House sales",
-            y_label="Suburb",
+            x_label="Suburb",
+            y_label="House sales",
         )
     else:
         st.info("No House sales with a suburb were found.")
