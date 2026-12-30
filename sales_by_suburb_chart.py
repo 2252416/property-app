@@ -4,7 +4,7 @@ import streamlit as st
 from psycopg import sql
 
 DEFAULT_SUBURBS_SHOWN = 15
-MAX_SUBURBS_SHOWN = 40
+MAX_SUBURBS_SHOWN = 500
 MAX_PROPERTY_TYPES = 6  # Smaller types beyond this are grouped together.
 OTHER_TYPES = "Other types"
 UNKNOWN_TYPE = "Unknown"
