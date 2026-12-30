@@ -152,7 +152,7 @@ try:
                 hide_index=True,
                 column_config={
                     "contract_date": st.column_config.DateColumn(width="small"),
-                    "purchase_price": st.column_config.NumberColumn(width="small"),
+                    "purchase_price": st.column_config.NumberColumn(width="small", format="$%,.0f"),
                     "property_type": st.column_config.TextColumn(width="small"),
                     "street_name": st.column_config.TextColumn(width="medium"),
                     "suburb": st.column_config.TextColumn(width="small"),
