@@ -42,13 +42,13 @@ def render_sales_by_suburb_chart(
     if rows:
         st.bar_chart(
             rows,
-            x="suburb",
-            y="sales_count",
-            horizontal=False,
+            x="sales_count",
+            y="suburb",
+            horizontal=True,
             sort=False,
             height=min(800, max(400, len(rows) * 24)),
-            x_label="Suburb",
-            y_label="Sales",
+            x_label="Sales",
+            y_label="Suburb",
         )
     else:
         st.info("No sales match the selected filters.")
