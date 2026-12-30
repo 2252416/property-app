@@ -55,5 +55,8 @@ $ curl -LsSf https://astral.sh/uv/install.sh | sh
    $ uv run streamlit run streamlit_app.py
    ```
 
-The app lists accessible tables and views, lets you choose one, and displays up
-to 5,000 rows. Use a database role with `SELECT` permissions only.
+The dashboard displays sale records from `public.sale_detail`, with multi-select
+filters for suburb and property type and selectable result columns. Results are
+limited to 5,000 rows. The database role needs `SELECT` on `public.sale_detail`
+and `SELECT`, `INSERT`, and `UPDATE` on `public.login_register` for account
+registration and password resets.
