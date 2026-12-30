@@ -82,7 +82,7 @@ def _geocode_suburb(
 
 
 def render_suburb_map(
-    suburbs: list[str], house_sales_by_suburb: dict[str, int]
+    suburbs: list[str], sales_by_suburb: dict[str, int]
 ) -> None:
     st.subheader("Approximate suburb map")
     unique_suburbs = tuple(sorted(set(suburbs)))
@@ -110,7 +110,7 @@ def render_suburb_map(
                         "lat": latitude,
                         "lon": longitude,
                         "suburb": suburb,
-                        "house_sales": house_sales_by_suburb.get(suburb, 0),
+                        "sales_count": sales_by_suburb.get(suburb, 0),
                     })
         except _GeocodingError as error:
             st.error(f"Could not load the suburb map: {error}")
@@ -131,7 +131,7 @@ def render_suburb_map(
         map_points = [
             {
                 **point,
-                "house_sales": house_sales_by_suburb.get(point["suburb"], 0),
+                "sales_count": sales_by_suburb.get(point["suburb"], 0),
             }
             for point in result["points"]
         ]
@@ -139,9 +139,9 @@ def render_suburb_map(
             map_points,
             latitude="lat",
             longitude="lon",
-            size="house_sales",
+            size="sales_count",
             height=500,
-            alt="Approximate suburb locations sized by House sales count",
+            alt="Approximate suburb locations sized by matching sales count",
         )
     if result["not_found"]:
         st.warning(
@@ -150,7 +150,7 @@ def render_suburb_map(
         )
     st.caption(
         "Markers show approximate suburb locations, not individual properties; "
-        "larger markers indicate more House sales. "
+        "larger markers indicate more matching sales. "
         "Only selected suburb names are looked up; full addresses are not sent. "
         "Geocoding: OpenStreetMap Nominatim. "
         "[Map data © OpenStreetMap contributors]"

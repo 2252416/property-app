@@ -58,10 +58,10 @@ $ curl -LsSf https://astral.sh/uv/install.sh | sh
 The dashboard displays sale records from `public.sale_detail`, with multi-select
 filters for suburb and property type and selectable result columns. Results are
 limited to 5,000 rows. It shows the available date range derived from the
-`source_file` suffix. A horizontal bar chart ranks House sales (`property_type
-LIKE '%House%'`) across all suburbs, independent of the table filters. The
-selected-suburb map sizes markers by the matching House sale count. The database
-role needs `SELECT` on `public.sale_detail`
+`source_file` suffix. A horizontal bar chart ranks sales by suburb and follows
+the selected suburb and property type filters; clearing a filter includes all
+its values. The selected-suburb map sizes markers by the matching sale count.
+The database role needs `SELECT` on `public.sale_detail`
 and `SELECT`, `INSERT`, and `UPDATE` on `public.login_register` for account
 registration and password resets.
 
