@@ -9,6 +9,7 @@ from datetime import date
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+import phonenumbers
 import psycopg
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
@@ -159,6 +160,31 @@ def _verify_password(password: str, stored_hash: object) -> bool:
     return hmac.compare_digest(actual_digest, expected_digest)
 
 
+def _parse_birth_date(value: str) -> date:
+    normalized = value.strip()
+    if re.fullmatch(r"\d{8}", normalized):
+        normalized = f"{normalized[:4]}-{normalized[4:6]}-{normalized[6:]}"
+    return date.fromisoformat(normalized)
+
+
+def _normalize_au_mobile_phone(value: str) -> str | None:
+    try:
+        phone_number = phonenumbers.parse(value, "AU")
+    except phonenumbers.NumberParseException:
+        return None
+
+    if (
+        phone_number.extension
+        or not phonenumbers.is_valid_number_for_region(phone_number, "AU")
+        or phonenumbers.number_type(phone_number) != phonenumbers.PhoneNumberType.MOBILE
+    ):
+        return None
+
+    return phonenumbers.format_number(
+        phone_number, phonenumbers.PhoneNumberFormat.E164
+    )
+
+
 def _render_login(missing_settings: list[str]) -> None:
     with st.form("login_form"):
         email = st.text_input("Username (email)")
@@ -272,9 +298,13 @@ def _render_registration(missing_settings: list[str]) -> None:
 
     with st.form("registration_form"):
         email = st.text_input("Email")
-        phone_number = st.text_input("Phone number")
+        phone_number = st.text_input(
+            "Australian mobile number",
+            placeholder="0412 345 678",
+            help="Enter a valid Australian mobile number; it will be stored in +61 format.",
+        )
         birth_date_text = st.text_input(
-            "Birth date (YYYY-MM-DD)", placeholder="2000-01-31"
+            "Birth date (YYYYMMDD)", placeholder="20000131"
         )
         sex = st.selectbox("Sex", ("M", "F", "X"))
         password = st.text_input("Password", type="password")
@@ -291,20 +321,23 @@ def _render_registration(missing_settings: list[str]) -> None:
         return
 
     normalized_email = email.strip().lower()
-    phone_number = phone_number.strip()
+    phone_number = _normalize_au_mobile_phone(phone_number.strip())
     if (
         len(normalized_email) > 300
         or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized_email)
     ):
         st.error("Enter a valid email address (maximum 300 characters).")
         return
-    if not phone_number or len(phone_number) > 20:
-        st.error("Enter a phone number of at most 20 characters.")
+    if not phone_number:
+        st.error(
+            "Enter a valid Australian mobile number, such as 0412 345 678 "
+            "or +61 412 345 678."
+        )
         return
     try:
-        birth_date = date.fromisoformat(birth_date_text.strip())
+        birth_date = _parse_birth_date(birth_date_text)
     except ValueError:
-        st.error("Enter a valid birth date in YYYY-MM-DD format.")
+        st.error("Enter a valid birth date, for example 20000131.")
         return
     if birth_date.year < 1000:
         st.error("Birth date must have a four-digit year.")
@@ -338,7 +371,7 @@ def _render_registration(missing_settings: list[str]) -> None:
         "email": normalized_email,
         "phone_number": phone_number,
         "password_hash": _hash_password(password),
-        "birth_date": int(birth_date.strftime("%Y%m%d")),
+        "birth_date": birth_date,
         "sex": sex,
         "code_hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
         "expires_at": time.time() + _VERIFICATION_TTL_SECONDS,
