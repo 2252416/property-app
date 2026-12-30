@@ -123,17 +123,16 @@ def _geocode_address(
 
 def render_property_map(
     connection: psycopg.Connection,
-    selected_suburbs: list[str],
-    selected_property_types: list[str],
+    where: sql.Composable,
+    params: list,
 ) -> None:
-    """Pin every address in public.sale_detail and show its full details.
+    """Pin matching addresses in public.sale_detail, with full details.
 
-    An empty filter includes everything.
+    ``where``/``params`` come from sales_filters.build_where so the map
+    always matches the KPIs, chart and detail table.
     """
     st.subheader("Property map")
-    sales, sale_count = _fetch_sales(
-        connection, selected_suburbs, selected_property_types
-    )
+    sales, sale_count = _fetch_sales(connection, where, params)
     properties = _group_by_address(sales)
     if not properties:
         st.info("No sales with an address match the selected filters.")
@@ -141,7 +140,7 @@ def render_property_map(
     if sale_count > len(sales):
         st.warning(
             f"{sale_count:,} sales match, and the latest {len(sales):,} are "
-            "loaded. Filter by suburb or property type to see the rest."
+            "loaded. Narrow the filters to see the rest."
         )
 
     located = st.session_state.setdefault("property_map_locations", {})
@@ -237,18 +236,12 @@ def _render_table(sales: list[dict]) -> None:
 
 def _fetch_sales(
     connection: psycopg.Connection,
-    selected_suburbs: list[str],
-    selected_property_types: list[str],
+    where: sql.Composable,
+    params: list,
 ) -> tuple[list[dict], int]:
     """Return every column of the matching sales, and how many match."""
-    conditions = [sql.SQL("NULLIF(TRIM(full_address), '') IS NOT NULL")]
-    parameters: list = []
-    if selected_suburbs:
-        conditions.append(sql.SQL("suburb = ANY(%s)"))
-        parameters.append(selected_suburbs)
-    if selected_property_types:
-        conditions.append(sql.SQL("property_type = ANY(%s)"))
-        parameters.append(selected_property_types)
+    conditions = [sql.SQL("NULLIF(TRIM(full_address), '') IS NOT NULL"), where]
+    parameters: list = list(params)
     where = sql.SQL(" AND ").join(conditions)
 
     with connection.cursor(row_factory=dict_row) as cursor:

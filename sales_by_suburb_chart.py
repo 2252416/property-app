@@ -28,11 +28,15 @@ DARK_THEME = {
 
 def render_sales_by_suburb_chart(
     connection: psycopg.Connection,
-    selected_suburbs: list[str],
-    selected_property_types: list[str],
+    where: sql.Composable,
+    params: list,
 ) -> dict[str, int]:
-    """Render the chart and return total sales for every matching suburb."""
-    rows = _fetch_sales(connection, selected_suburbs, selected_property_types)
+    """Render the chart and return total sales for every matching suburb.
+
+    ``where``/``params`` come from sales_filters.build_where so this
+    chart always matches the KPIs, map and detail table.
+    """
+    rows = _fetch_sales(connection, where, params)
 
     # Rows arrive ordered by suburb total, so this dict is largest first.
     sales_by_suburb: dict[str, int] = {}
@@ -91,17 +95,11 @@ def render_sales_by_suburb_chart(
 
 def _fetch_sales(
     connection: psycopg.Connection,
-    selected_suburbs: list[str],
-    selected_property_types: list[str],
+    where: sql.Composable,
+    params: list,
 ) -> list[dict[str, str | int]]:
-    conditions = [sql.SQL("suburb IS NOT NULL")]
-    parameters = []
-    if selected_property_types:
-        conditions.append(sql.SQL("property_type::text = ANY(%s)"))
-        parameters.append(selected_property_types)
-    if selected_suburbs:
-        conditions.append(sql.SQL("suburb::text = ANY(%s)"))
-        parameters.append(selected_suburbs)
+    conditions = [sql.SQL("suburb IS NOT NULL"), where]
+    parameters = list(params)
 
     query = sql.SQL(
         """
