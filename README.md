@@ -61,3 +61,12 @@ limited to 5,000 rows. It shows the available date range derived from the
 `source_file` suffix. The database role needs `SELECT` on `public.sale_detail`
 and `SELECT`, `INSERT`, and `UPDATE` on `public.login_register` for account
 registration and password resets.
+
+The approximate suburb map uses the public OpenStreetMap Nominatim service only
+after the user clicks **Locate selected suburbs**. It sends selected suburb
+names, never full addresses, caches results for 30 days, and allows at most 10
+suburbs per lookup. Nominatim limits use to one request per second and requires
+OpenStreetMap attribution; see its
+[usage policy](https://operations.osmfoundation.org/policies/nominatim/).
+`NOMINATIM_SEARCH_URL` can be set to another compatible search endpoint if the
+service needs to be changed.

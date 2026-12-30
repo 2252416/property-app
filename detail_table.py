@@ -3,6 +3,8 @@ import streamlit as st
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from property_map import render_suburb_map
+
 
 def render_sales_detail_table(connection: psycopg.Connection) -> None:
     st.title("Property sales dashboard")
@@ -116,6 +118,7 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
         "value; the suburb and property type filters are combined."
     )
     st.caption(f"Showing {len(rows)} row(s), maximum {row_limit}.")
+    render_suburb_map(selected_suburbs)
     if not rows:
         st.info("No sale records match the selected filters.")
     st.dataframe(
