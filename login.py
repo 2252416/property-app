@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -18,6 +19,7 @@ from streamlit.errors import StreamlitSecretNotFoundError
 _PASSWORD_ITERATIONS = 600_000
 _VERIFICATION_TTL_SECONDS = 600
 _VERIFICATION_MAX_ATTEMPTS = 5
+_LOGGER = logging.getLogger(__name__)
 
 
 class _EmailDeliveryError(Exception):
@@ -86,7 +88,7 @@ def _missing_email_settings() -> list[str]:
     return [name for name in required_settings if not _get_email_setting(name)]
 
 
-def _send_verification_email(email: str, code: str) -> None:
+def _send_email_code(email: str, code: str, purpose: str) -> None:
     api_key = _get_email_setting("BREVO_API_KEY")
     sender = {
         "email": _get_email_setting("BREVO_FROM"),
@@ -95,9 +97,9 @@ def _send_verification_email(email: str, code: str) -> None:
     payload = {
         "sender": sender,
         "to": [{"email": email}],
-        "subject": "Your email verification code",
+        "subject": f"Your {purpose} code",
         "textContent": (
-            f"Your email verification code is {code}.\n\n"
+            f"Your {purpose} code is {code}.\n\n"
             "It expires in 10 minutes. If you did not request this code, "
             "you can ignore this email."
         ),
@@ -185,11 +187,198 @@ def _normalize_au_mobile_phone(value: str) -> str | None:
     )
 
 
+def _render_password_reset(missing_settings: list[str]) -> None:
+    if st.button("Back to login", key="password_reset_back"):
+        st.session_state.pop("password_reset", None)
+        st.session_state.pop("password_reset_active", None)
+        st.rerun()
+
+    reset_error = st.session_state.pop("password_reset_error", None)
+    if reset_error:
+        st.error(reset_error)
+
+    reset = st.session_state.get("password_reset")
+    if reset is None:
+        st.subheader("Reset password")
+        with st.form("password_reset_request_form"):
+            email = st.text_input("Account email")
+            submitted = st.form_submit_button("Send reset code")
+
+        if not submitted:
+            return
+
+        normalized_email = email.strip().lower()
+        if (
+            len(normalized_email) > 300
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", normalized_email)
+        ):
+            st.error("Enter a valid email address.")
+            return
+        if missing_settings:
+            st.error(
+                "Password reset is unavailable until the database is configured: "
+                + ", ".join(missing_settings)
+            )
+            return
+        missing_email_settings = _missing_email_settings()
+        if missing_email_settings:
+            st.error(
+                "Password reset email is unavailable until Brevo is configured: "
+                + ", ".join(missing_email_settings)
+            )
+            return
+
+        try:
+            with _connect() as connection:
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        """
+                        SELECT email
+                        FROM public.login_register
+                        WHERE lower(email) = %s
+                        """,
+                        (normalized_email,),
+                    )
+                    account = cursor.fetchone()
+        except psycopg.Error as error:
+            st.error(
+                "Password reset failed because the account database is unavailable: "
+                f"{error}"
+            )
+            return
+
+        code = f"{secrets.randbelow(1_000_000):06d}"
+        account_exists = account is not None
+        if account_exists:
+            try:
+                _send_email_code(normalized_email, code, "password reset")
+            except _EmailDeliveryError:
+                _LOGGER.exception("Could not send a password reset email.")
+                account_exists = False
+
+        st.session_state["password_reset"] = {
+            "email": normalized_email,
+            "code_hash": hashlib.sha256(code.encode("utf-8")).hexdigest(),
+            "expires_at": time.time() + _VERIFICATION_TTL_SECONDS,
+            "attempts": 0,
+            "account_exists": account_exists,
+            "verified": False,
+        }
+        st.rerun()
+        return
+
+    if time.time() >= reset["expires_at"]:
+        st.session_state.pop("password_reset", None)
+        st.session_state["password_reset_error"] = (
+            "The reset code is invalid or expired. Request a new code."
+        )
+        st.rerun()
+        return
+
+    if not reset["verified"]:
+        st.info(
+            "If an account exists for that email, a password reset code has been sent."
+        )
+        with st.form("password_reset_code_form"):
+            code = st.text_input("Password reset code", max_chars=6)
+            submitted = st.form_submit_button("Verify code")
+
+        if not submitted:
+            return
+
+        reset["attempts"] += 1
+        code_matches = hmac.compare_digest(
+            hashlib.sha256(code.strip().encode("utf-8")).hexdigest(),
+            reset["code_hash"],
+        )
+        if not reset["account_exists"] or not code_matches:
+            if reset["attempts"] >= _VERIFICATION_MAX_ATTEMPTS:
+                st.session_state.pop("password_reset", None)
+                st.session_state["password_reset_error"] = (
+                    "The reset code is invalid or expired. Request a new code."
+                )
+                st.rerun()
+                return
+            st.error("The reset code is invalid or expired.")
+            return
+
+        reset["verified"] = True
+        st.rerun()
+        return
+
+    st.info("Choose a new password.")
+    with st.form("password_reset_new_password_form"):
+        new_password = st.text_input("New password", type="password")
+        confirm_password = st.text_input(
+            "Confirm new password", type="password"
+        )
+        submitted = st.form_submit_button("Reset password")
+
+    if not submitted:
+        return
+    if not 12 <= len(new_password) <= 500:
+        st.error("Password must be between 12 and 500 characters.")
+        return
+    if new_password != confirm_password:
+        st.error("Passwords do not match.")
+        return
+    if missing_settings:
+        st.error(
+            "Password reset is unavailable until the database is configured: "
+            + ", ".join(missing_settings)
+        )
+        return
+
+    try:
+        with _connect() as connection:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    """
+                    UPDATE public.login_register
+                    SET password = %s
+                    WHERE lower(email) = %s
+                    RETURNING email
+                    """,
+                    (_hash_password(new_password), reset["email"]),
+                )
+                account = cursor.fetchone()
+    except psycopg.Error as error:
+        st.error(
+            "Password reset failed because the account database rejected it: "
+            f"{error}"
+        )
+        return
+
+    if not account:
+        st.session_state.pop("password_reset", None)
+        st.session_state["password_reset_error"] = (
+            "The reset code is invalid or expired. Request a new code."
+        )
+        st.rerun()
+        return
+
+    st.session_state.pop("password_reset", None)
+    st.session_state.pop("password_reset_active", None)
+    st.session_state["password_reset_success"] = True
+    st.rerun()
+
+
 def _render_login(missing_settings: list[str]) -> None:
+    if st.session_state.pop("password_reset_success", False):
+        st.success("Your password has been reset. You can now log in.")
+
+    if st.session_state.get("password_reset_active"):
+        _render_password_reset(missing_settings)
+        return
+
     with st.form("login_form"):
         email = st.text_input("Username (email)")
         password = st.text_input("Password", type="password")
         submitted = st.form_submit_button("Log in")
+
+    if st.button("Forgot password?", key="forgot_password"):
+        st.session_state["password_reset_active"] = True
+        st.rerun()
 
     if not submitted:
         return
@@ -362,7 +551,7 @@ def _render_registration(missing_settings: list[str]) -> None:
 
     code = f"{secrets.randbelow(1_000_000):06d}"
     try:
-        _send_verification_email(normalized_email, code)
+        _send_email_code(normalized_email, code, "email verification")
     except _EmailDeliveryError as error:
         st.error(f"Could not send the verification email: {error}")
         return
