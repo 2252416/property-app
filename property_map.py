@@ -254,17 +254,17 @@ def _render_points(points: list[dict]) -> str | None:
     )
     view.zoom = min(view.zoom, 16)
 
-    # Highlight a point selected from the detail table.
+    # If the detail table has a selected row, show only that point.
     selected_address = st.session_state.get("selected_sale_address")
-    highlight_points = []
     if selected_address:
         addr, suburb = selected_address
         target_id = f"{addr.casefold()} | {suburb.casefold()}"
-        highlight_points = [p for p in points if p["id"] == target_id]
-        if highlight_points:
+        matched = [p for p in points if p["id"] == target_id]
+        if matched:
+            points = matched
             view = pdk.ViewState(
-                latitude=highlight_points[0]["lat"],
-                longitude=highlight_points[0]["lon"],
+                latitude=matched[0]["lat"],
+                longitude=matched[0]["lon"],
                 zoom=15,
             )
 
@@ -290,23 +290,6 @@ def _render_points(points: list[dict]) -> str | None:
             pickable=True,
         )
     ]
-    if highlight_points:
-        layers.append(
-            pdk.Layer(
-                "ScatterplotLayer",
-                id="highlight",
-                data=highlight_points,
-                get_position="[lon, lat]",
-                get_fill_color=[255, 215, 0, 255],
-                get_line_color=[255, 69, 0],
-                get_radius=10,
-                radius_min_pixels=14,
-                radius_max_pixels=28,
-                line_width_min_pixels=3,
-                stroked=True,
-                pickable=True,
-            )
-        )
 
     event = st.pydeck_chart(
         pdk.Deck(
