@@ -254,20 +254,6 @@ def _render_points(points: list[dict]) -> str | None:
     )
     view.zoom = min(view.zoom, 16)
 
-    # If the detail table has a selected row, show only that point.
-    selected_address = st.session_state.get("selected_sale_address")
-    if selected_address:
-        addr, suburb = selected_address
-        target_id = f"{addr.casefold()} | {suburb.casefold()}"
-        matched = [p for p in points if p["id"] == target_id]
-        if matched:
-            points = matched
-            view = pdk.ViewState(
-                latitude=matched[0]["lat"],
-                longitude=matched[0]["lon"],
-                zoom=15,
-            )
-
     # Build a unique key from the point IDs so the chart re-renders when
     # the filtered data changes.
     fingerprint = hashlib.md5(

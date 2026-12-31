@@ -80,19 +80,8 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     _render_monthly_trend(connection, where, params)
     _render_suburb_finder(connection, filters)
     render_sales_by_suburb_chart(connection, where, params)
-
-    # Reserve a slot for the map, but render the detail table first so we
-    # know which row (if any) the user selected.
-    map_container = st.container()
-    selected = _render_detail(connection, where, params, selected_columns, total)
-    if selected:
-        addr, sub = selected
-        st.session_state["selected_sale_address"] = (addr, sub)
-    else:
-        st.session_state.pop("selected_sale_address", None)
-
-    with map_container:
-        render_property_map(connection, where, params)
+    render_property_map(connection, where, params)
+    _render_detail(connection, where, params, selected_columns, total)
 
 
 def _render_kpis(connection, where, params) -> int:
@@ -280,10 +269,7 @@ def _render_suburb_finder(
 
 
 
-def _render_detail(
-    connection, where, params, selected_columns, total
-) -> tuple[str, str] | None:
-    """Render the detail table. Return (address, suburb) if a row is selected."""
+def _render_detail(connection, where, params, selected_columns, total) -> None:
     st.subheader("Individual Sale Records")
     query = sql.SQL(
         "SELECT {} FROM public.sale_detail WHERE {} "
@@ -306,15 +292,12 @@ def _render_detail(
         st.caption(f"Showing all {total:,} matching sales.")
     if not rows:
         st.info("No sale records match the selected filters.")
-        return None
+        return
 
-    event = st.dataframe(
+    st.dataframe(
         rows,
         width="stretch",
         hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key="sale_detail_table",
         column_config={
             "contract_date": st.column_config.DateColumn(
                 COLUMN_LABELS["contract_date"], format="D MMM YYYY"
@@ -335,14 +318,6 @@ def _render_detail(
         },
     )
 
-    selected_indices = event.selection.rows
-    result = None
-    if selected_indices:
-        sel = rows[selected_indices[0]]
-        addr = " ".join(str(sel.get("full_address", "")).split())
-        sub = " ".join(str(sel.get("suburb", "")).split())
-        result = (addr, sub)
-
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer,
@@ -362,4 +337,3 @@ def _render_detail(
         file_name="property_sales.csv",
         mime="text/csv",
     )
-    return result
