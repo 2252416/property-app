@@ -29,7 +29,7 @@ def _money(value) -> str:
 
 
 def render_sales_detail_table(connection: psycopg.Connection) -> None:
-    st.title("Property sales dashboard")
+    st.title("NSW Property Sales Dashboard")
     st.caption(
         "Filter sale records by suburb and property type. "
         "Leave a filter empty to include everything."
@@ -294,10 +294,13 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         st.info("No sale records match the selected filters.")
         return
 
-    st.dataframe(
+    event = st.dataframe(
         rows,
         width="stretch",
         hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        key="sale_detail_table",
         column_config={
             "contract_date": st.column_config.DateColumn(
                 COLUMN_LABELS["contract_date"], format="D MMM YYYY"
@@ -317,6 +320,14 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
             ),
         },
     )
+    selected_indices = event.selection.rows
+    if selected_indices:
+        sel = rows[selected_indices[0]]
+        addr = " ".join(str(sel.get("full_address", "")).split())
+        sub = " ".join(str(sel.get("suburb", "")).split())
+        st.session_state["selected_sale_address"] = (addr, sub)
+    else:
+        st.session_state.pop("selected_sale_address", None)
 
     buffer = io.StringIO()
     writer = csv.DictWriter(

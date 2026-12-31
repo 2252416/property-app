@@ -254,30 +254,63 @@ def _render_points(points: list[dict]) -> str | None:
     )
     view.zoom = min(view.zoom, 16)
 
+    # Highlight a point selected from the detail table.
+    selected_address = st.session_state.get("selected_sale_address")
+    highlight_points = []
+    if selected_address:
+        addr, suburb = selected_address
+        target_id = f"{addr.casefold()} | {suburb.casefold()}"
+        highlight_points = [p for p in points if p["id"] == target_id]
+        if highlight_points:
+            view = pdk.ViewState(
+                latitude=highlight_points[0]["lat"],
+                longitude=highlight_points[0]["lon"],
+                zoom=15,
+            )
+
     # Build a unique key from the point IDs so the chart re-renders when
     # the filtered data changes.
     fingerprint = hashlib.md5(
         ",".join(p["id"] for p in points).encode()
     ).hexdigest()[:8]
 
+    layers = [
+        pdk.Layer(
+            "ScatterplotLayer",
+            id=_POINTS_LAYER,
+            data=points,
+            get_position="[lon, lat]",
+            get_fill_color="color",
+            get_line_color=[255, 255, 255],
+            get_radius=4,
+            radius_min_pixels=6,
+            radius_max_pixels=14,
+            line_width_min_pixels=1,
+            stroked=True,
+            pickable=True,
+        )
+    ]
+    if highlight_points:
+        layers.append(
+            pdk.Layer(
+                "ScatterplotLayer",
+                id="highlight",
+                data=highlight_points,
+                get_position="[lon, lat]",
+                get_fill_color=[255, 215, 0, 255],
+                get_line_color=[255, 69, 0],
+                get_radius=10,
+                radius_min_pixels=14,
+                radius_max_pixels=28,
+                line_width_min_pixels=3,
+                stroked=True,
+                pickable=True,
+            )
+        )
+
     event = st.pydeck_chart(
         pdk.Deck(
-            layers=[
-                pdk.Layer(
-                    "ScatterplotLayer",
-                    id=_POINTS_LAYER,
-                    data=points,
-                    get_position="[lon, lat]",
-                    get_fill_color="color",
-                    get_line_color=[255, 255, 255],
-                    get_radius=4,
-                    radius_min_pixels=6,
-                    radius_max_pixels=14,
-                    line_width_min_pixels=1,
-                    stroked=True,
-                    pickable=True,
-                )
-            ],
+            layers=layers,
             initial_view_state=view,
             map_style=None,
             tooltip={
