@@ -218,6 +218,7 @@ def _render_suburb_finder(
         FROM public.sale_detail
         WHERE {where} AND suburb IS NOT NULL
         GROUP BY suburb::text
+        HAVING COUNT(*) > 100
         ORDER BY sales DESC, suburb
         """
     ).format(where=named_where)
