@@ -192,15 +192,14 @@ def _render_suburb_finder(
 ) -> None:
     st.subheader("Suburb Median Price Overview")
     st.caption(
-        "All suburbs ranked by sales volume. Respects the property type "
-        "filter; ignores the suburb filter so suburbs can be compared. "
-        "Price change compares the median of the second half of the "
-        "period with the first half."
+        "Suburbs ranked by sales volume. Respects suburb and property type "
+        "filters. Price change compares the median of the second half of "
+        "the period with the first half."
     )
     midpoint = DATA_START_DATE + (date.today() - DATA_START_DATE) / 2
 
     named_where, named_params = build_where(
-        filters, include_suburb=False, named=True
+        filters, named=True
     )
     query = sql.SQL(
         """
