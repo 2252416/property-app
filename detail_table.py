@@ -324,22 +324,6 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         },
     )
 
-
-def _on_detail_select():
-    """Callback: runs before the next page render so the map sees the selection."""
-    widget_state = st.session_state.get("sale_detail_table")
-    rows = st.session_state.get("_detail_rows", [])
-    selected_indices = (
-        widget_state.selection.rows if widget_state else []
-    )
-    if selected_indices and rows:
-        sel = rows[selected_indices[0]]
-        addr = " ".join(str(sel.get("full_address", "")).split())
-        sub = " ".join(str(sel.get("suburb", "")).split())
-        st.session_state["selected_sale_address"] = (addr, sub)
-    else:
-        st.session_state.pop("selected_sale_address", None)
-
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer,
@@ -359,3 +343,19 @@ def _on_detail_select():
         file_name="property_sales.csv",
         mime="text/csv",
     )
+
+
+def _on_detail_select():
+    """Callback: runs before the next page render so the map sees the selection."""
+    widget_state = st.session_state.get("sale_detail_table")
+    rows = st.session_state.get("_detail_rows", [])
+    selected_indices = (
+        widget_state.selection.rows if widget_state else []
+    )
+    if selected_indices and rows:
+        sel = rows[selected_indices[0]]
+        addr = " ".join(str(sel.get("full_address", "")).split())
+        sub = " ".join(str(sel.get("suburb", "")).split())
+        st.session_state["selected_sale_address"] = (addr, sub)
+    else:
+        st.session_state.pop("selected_sale_address", None)
