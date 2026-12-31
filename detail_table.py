@@ -152,7 +152,7 @@ def _render_monthly_trend(connection, where, params) -> None:
         cursor.execute(query, params)
         rows = [
             {
-                "month": r["month"].isoformat(),
+                "month": r["month"].strftime("%Y-%m-%dT00:00:00"),
                 "sales": int(r["sales"]),
                 "median_price": (
                     float(r["median_price"])
@@ -167,7 +167,7 @@ def _render_monthly_trend(connection, where, params) -> None:
         return
 
     base = alt.Chart(alt.Data(values=rows)).encode(
-        x=alt.X("month:T", title="Contract month")
+        x=alt.X("month:T", title="Contract month", axis=alt.Axis(format="%b %Y"))
     )
     bars = base.mark_bar(opacity=0.35).encode(
         y=alt.Y("sales:Q", title="Sales per month"),
