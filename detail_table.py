@@ -76,15 +76,23 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     )
     where, params = build_where(filters)
 
-    # Sync detail-table selection into session state before the map renders.
-    _sync_detail_selection()
-
     total = _render_kpis(connection, where, params)
     _render_monthly_trend(connection, where, params)
     _render_suburb_finder(connection, filters)
     render_sales_by_suburb_chart(connection, where, params)
-    render_property_map(connection, where, params)
-    _render_detail(connection, where, params, selected_columns, total)
+
+    # Reserve a slot for the map, but render the detail table first so we
+    # know which row (if any) the user selected.
+    map_container = st.container()
+    selected = _render_detail(connection, where, params, selected_columns, total)
+    if selected:
+        addr, sub = selected
+        st.session_state["selected_sale_address"] = (addr, sub)
+    else:
+        st.session_state.pop("selected_sale_address", None)
+
+    with map_container:
+        render_property_map(connection, where, params)
 
 
 def _render_kpis(connection, where, params) -> int:
@@ -272,7 +280,10 @@ def _render_suburb_finder(
 
 
 
-def _render_detail(connection, where, params, selected_columns, total) -> None:
+def _render_detail(
+    connection, where, params, selected_columns, total
+) -> tuple[str, str] | None:
+    """Render the detail table. Return (address, suburb) if a row is selected."""
     st.subheader("Individual Sale Records")
     query = sql.SQL(
         "SELECT {} FROM public.sale_detail WHERE {} "
@@ -285,9 +296,6 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         cursor.execute(query, [*params, DETAIL_ROW_LIMIT])
         rows = cursor.fetchall()
 
-    # Store the rows so the on_select callback can look up the address.
-    st.session_state["_detail_rows"] = rows
-
     if total > len(rows):
         st.caption(
             f"Showing the latest {len(rows):,} of {total:,} matching "
@@ -298,9 +306,9 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         st.caption(f"Showing all {total:,} matching sales.")
     if not rows:
         st.info("No sale records match the selected filters.")
-        return
+        return None
 
-    st.dataframe(
+    event = st.dataframe(
         rows,
         width="stretch",
         hide_index=True,
@@ -327,6 +335,14 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         },
     )
 
+    selected_indices = event.selection.rows
+    result = None
+    if selected_indices:
+        sel = rows[selected_indices[0]]
+        addr = " ".join(str(sel.get("full_address", "")).split())
+        sub = " ".join(str(sel.get("suburb", "")).split())
+        result = (addr, sub)
+
     buffer = io.StringIO()
     writer = csv.DictWriter(
         buffer,
@@ -346,22 +362,4 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         file_name="property_sales.csv",
         mime="text/csv",
     )
-
-
-def _sync_detail_selection() -> None:
-    """Read the detail-table widget state (from the previous rerun) and
-    set ``selected_sale_address`` in session state so the map can use it."""
-    widget_state = st.session_state.get("sale_detail_table")
-    rows = st.session_state.get("_detail_rows", [])
-    selected_indices = (
-        widget_state.selection.rows
-        if widget_state and hasattr(widget_state, "selection")
-        else []
-    )
-    if selected_indices and rows:
-        sel = rows[selected_indices[0]]
-        addr = " ".join(str(sel.get("full_address", "")).split())
-        sub = " ".join(str(sel.get("suburb", "")).split())
-        st.session_state["selected_sale_address"] = (addr, sub)
-    else:
-        st.session_state.pop("selected_sale_address", None)
+    return result
