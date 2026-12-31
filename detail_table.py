@@ -34,20 +34,18 @@ def _money(value) -> str:
 def render_sales_detail_table(connection: psycopg.Connection) -> None:
     st.title("Property sales dashboard")
     st.caption(
-        "Filter sale records by suburb, property type, contract date and "
-        "price. Leave a filter empty to include everything."
+        "Filter sale records by suburb and property type. "
+        "Leave a filter empty to include everything."
     )
 
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT
-                MIN(contract_date), MAX(contract_date),
-                MIN(purchase_price), MAX(purchase_price)
+            SELECT MIN(contract_date), MAX(contract_date)
             FROM public.sale_detail
             """
         )
-        min_date, max_date, min_price, max_price = cursor.fetchone()
+        min_date, max_date = cursor.fetchone()
         cursor.execute(
             """
             SELECT DISTINCT suburb::text FROM public.sale_detail
@@ -83,35 +81,11 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
             placeholder="All property types",
             help="Empty means all property types.",
         )
-        price_floor = int(min_price or 0)
-        # Cap the slider so a handful of huge outliers do not make it
-        # unusable; leaving it at the cap means "no upper limit".
-        price_ceiling = min(int(max_price or 0), 20_000_000)
-        price_min, price_max = price_floor, price_ceiling
-        if price_ceiling > price_floor:
-            price_min, price_max = st.slider(
-                "Purchase price ($)",
-                min_value=price_floor,
-                max_value=price_ceiling,
-                value=(price_floor, price_ceiling),
-                step=10_000,
-                format="$%d",
-                help=(
-                    "Sales with no recorded price are excluded only while "
-                    "you narrow this range. The top of the slider means "
-                    "no upper limit."
-                ),
-            )
     selected_columns = list(columns)
 
-    # Normalise the widgets into filters. Bounds left at the data
-    # extremes become None so NULL dates/prices are not silently dropped
-    # by a filter the user never touched.
     filters = SalesFilters(
         suburbs=selected_suburbs,
         property_types=selected_property_types,
-        price_min=price_min if price_min > price_floor else None,
-        price_max=price_max if price_max < price_ceiling else None,
     )
     where, params = build_where(filters)
 
