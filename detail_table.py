@@ -13,9 +13,6 @@ from sales_by_suburb_chart import render_sales_by_suburb_chart
 from sales_filters import SalesFilters, build_where
 
 DETAIL_ROW_LIMIT = 5_000
-FINDER_MEDIAN_CAP = 950_000
-FINDER_MIN_SALES = 50
-FINDER_ROW_LIMIT = 100
 
 COLUMN_LABELS = {
     "contract_date": "Contract date",
@@ -206,14 +203,12 @@ def _render_suburb_finder(
     period_start: date | None,
     period_end: date | None,
 ) -> None:
-    st.subheader("Suburb finder — median under $950,000")
+    st.subheader("Suburb Median Price Overview")
     st.caption(
-        f"Suburbs with a median price of {_money(FINDER_MEDIAN_CAP)} or "
-        f"less and at least {FINDER_MIN_SALES} sales in the selected "
-        "period, ranked by sales volume. Respects the property type, "
-        "date and price filters; ignores the suburb filter so suburbs "
-        "can be compared. Price change compares the median of the "
-        "second half of the period with the first half."
+        "All suburbs ranked by sales volume. Respects the property type "
+        "filter; ignores the suburb filter so suburbs can be compared. "
+        "Price change compares the median of the second half of the "
+        "period with the first half."
     )
     # The finder ignores the suburb selection by design.
     # Positional params cannot mix with named ones in a single psycopg
@@ -242,18 +237,11 @@ def _render_suburb_finder(
         FROM public.sale_detail
         WHERE {where} AND suburb IS NOT NULL
         GROUP BY suburb::text
-        HAVING COUNT(*) >= %(min_sales)s
-           AND percentile_cont(0.5) WITHIN GROUP (ORDER BY purchase_price)
-               <= %(median_cap)s
         ORDER BY sales DESC, suburb
-        LIMIT %(row_limit)s
         """
     ).format(where=named_where)
     named_params.update(
         midpoint=midpoint,
-        min_sales=FINDER_MIN_SALES,
-        median_cap=FINDER_MEDIAN_CAP,
-        row_limit=FINDER_ROW_LIMIT,
     )
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(query, named_params)
@@ -297,15 +285,11 @@ def _render_suburb_finder(
             ),
         },
     )
-    if len(display) == FINDER_ROW_LIMIT:
-        st.caption(
-            f"Showing the top {FINDER_ROW_LIMIT} suburbs by sales volume; "
-            "more may qualify."
-        )
+
 
 
 def _render_detail(connection, where, params, selected_columns, total) -> None:
-    st.subheader("Sale records")
+    st.subheader("Individual Sale Records")
     query = sql.SQL(
         "SELECT {} FROM public.sale_detail WHERE {} "
         "ORDER BY contract_date DESC NULLS LAST LIMIT %s"

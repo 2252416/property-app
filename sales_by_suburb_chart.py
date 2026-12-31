@@ -46,7 +46,7 @@ def render_sales_by_suburb_chart(
             sales_by_suburb.get(suburb, 0) + row["sales_count"]
         )
 
-    st.subheader("Sales by suburb and property type")
+    st.subheader("Suburb Sales Breakdown")
     if not rows:
         st.info("No sales match the selected filters.")
         return sales_by_suburb

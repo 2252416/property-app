@@ -42,7 +42,7 @@ def render_property_map(
     ``where``/``params`` come from sales_filters.build_where so the map
     always matches the KPIs, chart and detail table.
     """
-    st.subheader("Property map")
+    st.subheader("Sales Location Map")
     sales, sale_count = _fetch_sales(connection, where, params)
     properties = _group_by_address(sales)
     if not properties:
