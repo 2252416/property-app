@@ -168,7 +168,12 @@ def _render_monthly_trend(connection, where, params) -> None:
         return
 
     base = alt.Chart(alt.Data(values=rows)).encode(
-        x=alt.X("month:T", title="Contract month", axis=alt.Axis(format="%b %Y"))
+        x=alt.X(
+            "month:T",
+            title="Contract month",
+            axis=alt.Axis(format="%b %Y", labelAngle=-45),
+            timeUnit="yearmonth",
+        )
     )
     bars = base.mark_bar(opacity=0.35).encode(
         y=alt.Y("sales:Q", title="Sales per month"),
