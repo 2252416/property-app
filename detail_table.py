@@ -282,6 +282,9 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         cursor.execute(query, [*params, DETAIL_ROW_LIMIT])
         rows = cursor.fetchall()
 
+    # Store the rows so the on_select callback can look up the address.
+    st.session_state["_detail_rows"] = rows
+
     if total > len(rows):
         st.caption(
             f"Showing the latest {len(rows):,} of {total:,} matching "
@@ -294,11 +297,11 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         st.info("No sale records match the selected filters.")
         return
 
-    event = st.dataframe(
+    st.dataframe(
         rows,
         width="stretch",
         hide_index=True,
-        on_select="rerun",
+        on_select=_on_detail_select,
         selection_mode="single-row",
         key="sale_detail_table",
         column_config={
@@ -320,8 +323,16 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
             ),
         },
     )
-    selected_indices = event.selection.rows
-    if selected_indices:
+
+
+def _on_detail_select():
+    """Callback: runs before the next page render so the map sees the selection."""
+    widget_state = st.session_state.get("sale_detail_table")
+    rows = st.session_state.get("_detail_rows", [])
+    selected_indices = (
+        widget_state.selection.rows if widget_state else []
+    )
+    if selected_indices and rows:
         sel = rows[selected_indices[0]]
         addr = " ".join(str(sel.get("full_address", "")).split())
         sub = " ".join(str(sel.get("suburb", "")).split())
