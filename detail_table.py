@@ -144,6 +144,7 @@ def _render_monthly_trend(connection, where, params) -> None:
                 AS median_price
         FROM public.sale_detail
         WHERE {} AND contract_date IS NOT NULL
+              AND contract_date >= '1990-01-01'
         GROUP BY 1
         ORDER BY 1
         """
