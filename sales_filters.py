@@ -12,12 +12,14 @@ from datetime import date
 from psycopg import sql
 
 
+DATA_START_DATE = date(2026, 1, 1)
+
+
 @dataclass
 class SalesFilters:
     suburbs: list[str] = field(default_factory=list)  # empty = all
     property_types: list[str] = field(default_factory=list)  # empty = all
-    date_from: date | None = None
-    date_to: date | None = None
+    date_from: date = field(default_factory=lambda: DATA_START_DATE)
     price_min: float | None = None
     price_max: float | None = None
 
@@ -45,10 +47,7 @@ def build_where(
             ("property_types", "property_type::text = ANY({})",
              filters.property_types)
         )
-    if filters.date_from is not None:
-        clauses.append(("date_from", "contract_date >= {}", filters.date_from))
-    if filters.date_to is not None:
-        clauses.append(("date_to", "contract_date <= {}", filters.date_to))
+    clauses.append(("date_from", "contract_date >= {}", filters.date_from))
     if filters.price_min is not None:
         clauses.append(("price_min", "purchase_price >= {}", filters.price_min))
     if filters.price_max is not None:

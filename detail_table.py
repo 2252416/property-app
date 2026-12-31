@@ -10,7 +10,7 @@ from psycopg.rows import dict_row
 
 from property_map import render_property_map
 from sales_by_suburb_chart import render_sales_by_suburb_chart
-from sales_filters import SalesFilters, build_where
+from sales_filters import DATA_START_DATE, SalesFilters, build_where
 
 DETAIL_ROW_LIMIT = 5_000
 
@@ -38,13 +38,6 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT MIN(contract_date), MAX(contract_date)
-            FROM public.sale_detail
-            """
-        )
-        min_date, max_date = cursor.fetchone()
-        cursor.execute(
-            """
             SELECT DISTINCT suburb::text FROM public.sale_detail
             WHERE suburb IS NOT NULL ORDER BY 1
             """
@@ -57,9 +50,6 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
             """
         )
         property_types = [row[0] for row in cursor.fetchall()]
-
-    if min_date is not None and max_date is not None:
-        st.markdown(f"**Data range:** {min_date:%d %b %Y} – {max_date:%d %b %Y}")
 
     columns = tuple(COLUMN_LABELS)
     with st.sidebar:
@@ -88,12 +78,7 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
 
     total = _render_kpis(connection, where, params)
     _render_monthly_trend(connection, where, params)
-    _render_suburb_finder(
-        connection,
-        filters,
-        period_start=min_date,
-        period_end=max_date,
-    )
+    _render_suburb_finder(connection, filters)
     render_sales_by_suburb_chart(connection, where, params)
     render_property_map(connection, where, params)
     _render_detail(connection, where, params, selected_columns, total)
@@ -144,7 +129,6 @@ def _render_monthly_trend(connection, where, params) -> None:
                 AS median_price
         FROM public.sale_detail
         WHERE {} AND contract_date IS NOT NULL
-              AND contract_date >= '2026-01-01'
         GROUP BY 1
         ORDER BY 1
         """
@@ -205,9 +189,6 @@ def _render_monthly_trend(connection, where, params) -> None:
 def _render_suburb_finder(
     connection,
     filters: SalesFilters,
-    *,
-    period_start: date | None,
-    period_end: date | None,
 ) -> None:
     st.subheader("Suburb Median Price Overview")
     st.caption(
@@ -216,13 +197,7 @@ def _render_suburb_finder(
         "Price change compares the median of the second half of the "
         "period with the first half."
     )
-    # The finder ignores the suburb selection by design.
-    # Positional params cannot mix with named ones in a single psycopg
-    # call, so bind everything by name here.
-    if period_start and period_end:
-        midpoint = period_start + (period_end - period_start) / 2
-    else:
-        midpoint = date.today()
+    midpoint = DATA_START_DATE + (date.today() - DATA_START_DATE) / 2
 
     named_where, named_params = build_where(
         filters, include_suburb=False, named=True
