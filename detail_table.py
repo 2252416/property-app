@@ -83,15 +83,6 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
             placeholder="All property types",
             help="Empty means all property types.",
         )
-        date_range = ()
-        if min_date is not None and max_date is not None:
-            date_range = st.date_input(
-                "Contract date",
-                value=(min_date, max_date),
-                min_value=min_date,
-                max_value=max_date,
-                help="Sales with no contract date are excluded.",
-            )
         price_floor = int(min_price or 0)
         # Cap the slider so a handful of huge outliers do not make it
         # unusable; leaving it at the cap means "no upper limit".
@@ -116,17 +107,9 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     # Normalise the widgets into filters. Bounds left at the data
     # extremes become None so NULL dates/prices are not silently dropped
     # by a filter the user never touched.
-    date_from = date_to = None
-    if isinstance(date_range, (tuple, list)) and date_range:
-        start = date_range[0]
-        end = date_range[-1]
-        date_from = start if start > min_date else None
-        date_to = end if end < max_date else None
     filters = SalesFilters(
         suburbs=selected_suburbs,
         property_types=selected_property_types,
-        date_from=date_from,
-        date_to=date_to,
         price_min=price_min if price_min > price_floor else None,
         price_max=price_max if price_max < price_ceiling else None,
     )
@@ -137,8 +120,8 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     _render_suburb_finder(
         connection,
         filters,
-        period_start=date_from or min_date,
-        period_end=date_to or max_date,
+        period_start=min_date,
+        period_end=max_date,
     )
     render_sales_by_suburb_chart(connection, where, params)
     render_property_map(connection, where, params)
