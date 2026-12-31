@@ -41,11 +41,12 @@ def build_where(
     # cannot mix the two styles in one call.
     clauses: list[tuple[str, str, object]] = []
     if include_suburb and filters.suburbs:
-        clauses.append(("suburbs", "suburb::text = ANY({})", filters.suburbs))
+        clauses.append(("suburbs", "UPPER(suburb::text) = ANY({})",
+                        [s.upper() for s in filters.suburbs]))
     if filters.property_types:
         clauses.append(
-            ("property_types", "property_type::text = ANY({})",
-             filters.property_types)
+            ("property_types", "UPPER(property_type::text) = ANY({})",
+             [t.upper() for t in filters.property_types])
         )
     clauses.append(("date_from", "contract_date >= {}", filters.date_from))
     if filters.price_min is not None:
