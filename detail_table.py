@@ -76,6 +76,9 @@ def render_sales_detail_table(connection: psycopg.Connection) -> None:
     )
     where, params = build_where(filters)
 
+    # Sync detail-table selection into session state before the map renders.
+    _sync_detail_selection()
+
     total = _render_kpis(connection, where, params)
     _render_monthly_trend(connection, where, params)
     _render_suburb_finder(connection, filters)
@@ -301,7 +304,7 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
         rows,
         width="stretch",
         hide_index=True,
-        on_select=_on_detail_select,
+        on_select="rerun",
         selection_mode="single-row",
         key="sale_detail_table",
         column_config={
@@ -345,12 +348,15 @@ def _render_detail(connection, where, params, selected_columns, total) -> None:
     )
 
 
-def _on_detail_select():
-    """Callback: runs before the next page render so the map sees the selection."""
+def _sync_detail_selection() -> None:
+    """Read the detail-table widget state (from the previous rerun) and
+    set ``selected_sale_address`` in session state so the map can use it."""
     widget_state = st.session_state.get("sale_detail_table")
     rows = st.session_state.get("_detail_rows", [])
     selected_indices = (
-        widget_state.selection.rows if widget_state else []
+        widget_state.selection.rows
+        if widget_state and hasattr(widget_state, "selection")
+        else []
     )
     if selected_indices and rows:
         sel = rows[selected_indices[0]]
